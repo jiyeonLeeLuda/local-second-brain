@@ -4,6 +4,8 @@
   ("Title > Section > Subsection") kept as metadata. Long sections are packed by
   paragraph up to `max_chars`; fenced code blocks are never split.
 - Length chunking (memo): paragraph packing without heading awareness.
+- Sentence chunking (journal): one chunk per sentence, no heading prefix. Morning pages
+  have no blank lines or headings, and whole-day chunks all looked alike (plan §9-1).
 """
 
 import re
@@ -163,9 +165,32 @@ def _merge_tiny(drafts: list[ChunkDraft], min_chars: int) -> list[ChunkDraft]:
     return merged
 
 
+_JOURNAL_SENTENCE_END = re.compile(r"(?<=[.!?。…])\s+|\n+")
+
+
+def split_sentences(body: str, min_chars: int) -> list[str]:
+    """Sentences of at least `min_chars`; shorter fragments (ritual openers, "응.") are dropped."""
+    parts = [p.strip() for p in _JOURNAL_SENTENCE_END.split(body)]
+    return [p for p in parts if len(p) >= min_chars]
+
+
+def chunk_by_sentence(
+    body: str, title: str = "", max_chars: int = 1200, min_chars: int = 12
+) -> list[ChunkDraft]:
+    """One chunk per sentence. `heading_path` stays empty on purpose: a shared title prefix
+    pulls every sentence of the same day together in embedding space."""
+    drafts = []
+    for sentence in split_sentences(body, min_chars):
+        if sentence.startswith("#"):  # a heading line in a diary is not a sentence
+            continue
+        drafts.append(ChunkDraft(text=sentence[:max_chars], heading_path=""))
+    return drafts
+
+
 CHUNKERS = {
     "study": chunk_by_headings,
     "en-docs": chunk_by_headings,
     "research": chunk_by_headings,
     "memo": chunk_by_length,
+    "journal": chunk_by_sentence,
 }

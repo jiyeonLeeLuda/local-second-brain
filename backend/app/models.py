@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -71,3 +72,33 @@ class Chunk(Base):
     excluded: Mapped[bool] = mapped_column(Boolean, default=False)
 
     entry: Mapped[Entry] = relationship(back_populates="chunks")
+
+
+class ConnectionLog(Base):
+    """One row per "오늘의 연결" run: ids and scores only, never text (plan §9-3, §12).
+    Feeds the hub penalty (how often a sentence was already shown) and later evaluation."""
+
+    __tablename__ = "connection_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    input_kind: Mapped[str] = mapped_column(String(16))  # "journal" | "text"
+    input_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("entries.id", ondelete="SET NULL")
+    )
+    related_chunk_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chunks.id", ondelete="SET NULL"), index=True
+    )
+    bridge_chunk_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chunks.id", ondelete="SET NULL")
+    )
+    surprise_chunk_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chunks.id", ondelete="SET NULL"), index=True
+    )
+    related_score: Mapped[float | None] = mapped_column(Float)
+    surprise_score_to_input: Mapped[float | None] = mapped_column(Float)
+    surprise_score_to_bridge: Mapped[float | None] = mapped_column(Float)
+    seed: Mapped[int | None] = mapped_column(Integer)
+    generated: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -4,9 +4,12 @@ uv run python -m app.cli ingest --source study
 uv run python -m app.cli search "B-tree 인덱스는 언제 쓰나"
 uv run python -m app.cli ask "JWT와 세션 인증의 차이는?"
 uv run python -m app.cli eval ../eval/study_questions.yaml --k 5
+uv run python -m app.cli connect                  # 오늘의 연결, 가장 최근 아침 글 기준
+uv run python -m app.cli connect --date 2026-12-01 --no-generate
 """
 
 import argparse
+import datetime as dt
 import json
 import re
 import sys
@@ -16,6 +19,7 @@ from pathlib import Path
 import yaml
 
 from app.config import get_settings
+from app.connections import NoJournalError, find_connections
 from app.db import make_session
 from app.ingest.pipeline import INGESTIBLE_SOURCES, ingest_source
 from app.llm.chat import make_chat
@@ -53,6 +57,48 @@ def cmd_ask(args: argparse.Namespace) -> int:
     print(result.answer, "\n")
     for i, hit in enumerate(result.sources, start=1):
         print(f"[{i}] {hit.file_path} — {hit.heading_path} ({hit.score:.3f})")
+    return 0
+
+
+def cmd_connect(args: argparse.Namespace) -> int:
+    """Print today's connections to the terminal. Journal text stays on this screen."""
+    settings = get_settings()
+    chat = None if args.no_generate else make_chat(settings)
+    with make_session() as session:
+        try:
+            r = find_connections(
+                session,
+                settings,
+                make_embedder(settings),
+                chat,
+                text=args.text,
+                date=args.date,
+                seed=args.seed,
+            )
+        except NoJournalError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+    src = r.input_date.isoformat() if r.input_date else "입력한 문장"
+    print(f"입력: {src} ({r.input_sentence_count}문장)  후보 {r.candidates}개  seed={r.seed}\n")
+    print(
+        f"[관련된 문장 · {r.related.date}]  점수 {r.related.score:.3f} (상위 {max(1, round((1 - r.related.percentile) * 100))}%)"
+    )
+    print("  오늘:", r.related_input_sentence)
+    print("  과거:", r.related.text)
+    if r.related_generated:
+        print("\n" + r.related_generated)
+    print()
+    print(f"[의외의 문장 · {r.surprise.date}]  입력과 {r.surprise_score_to_input:.3f}", end="")
+    if r.bridge:
+        print(f", 다리와 {r.surprise.score:.3f}")
+        print("  오늘:", r.surprise_input_sentence)
+        print(f"  다리({r.bridge.date}):", r.bridge.text)
+    else:
+        print("  (다리 없음, 무작위)")
+        print("  오늘:", r.surprise_input_sentence)
+    print("  과거:", r.surprise.text)
+    if r.surprise_generated:
+        print("\n" + r.surprise_generated)
     return 0
 
 
@@ -169,6 +215,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("question")
     p.add_argument("--k", type=int, default=5)
     p.set_defaults(func=cmd_ask)
+
+    p = sub.add_parser("connect", help="오늘의 연결: related + surprise sentence from the journal")
+    p.add_argument("--text", help="use this text instead of a journal entry")
+    p.add_argument("--date", type=dt.date.fromisoformat, help="journal date (default: latest)")
+    p.add_argument("--seed", type=int)
+    p.add_argument("--no-generate", action="store_true", help="pick sentences only, no LLM")
+    p.set_defaults(func=cmd_connect)
 
     p = sub.add_parser("eval", help="retrieval hit@k / MRR on a question set")
     p.add_argument("file")

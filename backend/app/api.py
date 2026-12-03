@@ -1,5 +1,6 @@
 """HTTP API (FastAPI). Run: uv run uvicorn app.api:app --reload"""
 
+import datetime as dt
 import logging
 from functools import lru_cache
 from typing import Annotated
@@ -11,6 +12,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.connections import NoJournalError, find_connections
 from app.db import session_dep
 from app.ingest.pipeline import INGESTIBLE_SOURCES, ingest_source
 from app.llm.chat import ChatModel, make_chat
@@ -47,6 +49,16 @@ class IngestRequest(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     k: int = Field(default=5, ge=1, le=20)
+
+
+class ConnectionRequest(BaseModel):
+    """POST body on purpose: the text must never appear in a URL or an access log."""
+
+    text: str | None = Field(default=None, max_length=5000)
+    date: dt.date | None = None  # journal entry to use when `text` is empty; default latest
+    seed: int | None = Field(default=None, ge=0, lt=1 << 31)
+    exclude_chunk_ids: list[int] = Field(default_factory=list, max_length=500)
+    generate: bool = True  # False = pick the sentences only, no LLM call
 
 
 def _model_unavailable(exc: ModelServerError) -> HTTPException:
@@ -127,6 +139,31 @@ def create_app() -> FastAPI:
     def ask(body: AskRequest, session: SessionDep, embedder: EmbedderDep, chat: ChatDep) -> dict:
         try:
             result = answer_question(session, embedder, chat, body.question, k=body.k)
+        except ModelServerError as exc:
+            raise _model_unavailable(exc) from exc
+        return result.as_dict()
+
+    @app.post("/api/connections")
+    def connections(
+        body: ConnectionRequest,
+        session: SessionDep,
+        settings: SettingsDep,
+        embedder: EmbedderDep,
+        chat: ChatDep,
+    ) -> dict:
+        try:
+            result = find_connections(
+                session,
+                settings,
+                embedder,
+                chat if body.generate else None,
+                text=body.text,
+                date=body.date,
+                seed=body.seed,
+                exclude_chunk_ids=body.exclude_chunk_ids,
+            )
+        except NoJournalError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ModelServerError as exc:
             raise _model_unavailable(exc) from exc
         return result.as_dict()

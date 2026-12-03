@@ -24,7 +24,9 @@ def engine():
     except OperationalError:
         pytest.skip(f"test database not reachable: {TEST_DB_URL}")
     with engine.begin() as conn:
-        conn.execute(text("DROP TABLE IF EXISTS chunks, entries, alembic_version CASCADE"))
+        conn.execute(
+            text("DROP TABLE IF EXISTS connection_log, chunks, entries, alembic_version CASCADE")
+        )
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", TEST_DB_URL)
     cfg.attributes["configure_logger"] = False
@@ -36,7 +38,7 @@ def engine():
 @pytest.fixture
 def session(engine):
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE chunks, entries RESTART IDENTITY CASCADE"))
+        conn.execute(text("TRUNCATE connection_log, chunks, entries RESTART IDENTITY CASCADE"))
     s = sessionmaker(bind=engine, expire_on_commit=False)()
     yield s
     s.close()
@@ -46,6 +48,7 @@ def session(engine):
 def notes_dir(tmp_path: Path) -> Path:
     root = tmp_path / "notes"
     (root / "study").mkdir(parents=True)
+    (root / "journal").mkdir()
     return root
 
 

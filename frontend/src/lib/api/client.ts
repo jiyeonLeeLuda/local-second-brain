@@ -1,6 +1,8 @@
 import type {
   AskRequest,
   AskResponse,
+  ConnectionRequest,
+  ConnectionResponse,
   HealthResponse,
   IngestRequest,
   IngestResponse,
@@ -91,6 +93,10 @@ export const api = {
 
   ask: (body: AskRequest, signal?: AbortSignal) =>
     request<AskResponse>("/ask", { method: "POST", body, signal }),
+
+  /** POST인 이유: 입력 문장이 URL이나 접근 로그에 남지 않게 한다. */
+  connections: (body: ConnectionRequest, signal?: AbortSignal) =>
+    request<ConnectionResponse>("/connections", { method: "POST", body, signal }),
 };
 
 export function isAbortError(err: unknown): boolean {

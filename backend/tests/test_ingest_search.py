@@ -51,9 +51,9 @@ def test_source_files_are_never_modified(session, settings, embedder, populated)
     assert before == {p: p.read_bytes() for p in populated.rglob("*.md")}
 
 
-def test_journal_is_refused_until_private_schema_exists(session, settings, embedder):
-    with pytest.raises(ValueError, match="journal"):
-        ingest_source(session, settings, "journal", embedder)
+def test_unknown_source_is_refused(session, settings, embedder):
+    with pytest.raises(ValueError, match="inbox"):
+        ingest_source(session, settings, "inbox", embedder)
 
 
 def test_hidden_files_and_symlink_escapes_are_skipped(notes_dir, tmp_path):

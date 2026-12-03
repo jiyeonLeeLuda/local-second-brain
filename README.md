@@ -4,13 +4,13 @@
 
 모든 데이터와 모델은 집에 있는 Mac mini 안에서만 돕니다. 전체 계획은 [docs/plan-v0.3.md](docs/plan-v0.3.md)에 있습니다.
 
-현재 단계는 **Phase 1: 공통 엔진 + 스터디 Q&A**입니다.
+현재 단계는 **Phase 3: 오늘의 연결** 첫 버전(2026-12-03)입니다. 스터디 Q&A(Phase 1)는 그대로 동작합니다.
 
 ## 구조
 
 ```
 backend/     FastAPI. 가져오기 → 청킹 → 임베딩 → Postgres+pgvector → 검색 → LLM
-frontend/    Next.js. 스터디 Q&A 화면
+frontend/    Next.js. 오늘의 연결, 스터디 Q&A 화면
 demo-data/   공개 가능한 데모 노트 (실제 개인 기록은 저장소 밖 ~/Notes)
 eval/        검색 평가 질문
 scripts/     Phase 0 점검 스크립트
@@ -29,8 +29,9 @@ cp .env.example .env            # LLM_BASE_URL 등 기기별 값 수정
 cd backend
 uv sync
 uv run alembic upgrade head
-uv run python -m app.cli ingest --source study
+uv run python -m app.cli ingest --source study journal   # journal은 demo-data의 합성 일기
 uv run python -m app.cli ask "JWT와 세션 인증의 차이는?"
+uv run python -m app.cli connect                          # 오늘의 연결 (터미널 출력)
 uv run uvicorn app.api:app --reload     # http://localhost:8000/docs
 
 cd ../frontend
@@ -45,6 +46,16 @@ npm install && npm run dev              # http://localhost:3000
 cd backend && uv run pytest        # lsb_test DB 사용
 cd frontend && npm test && npm run lint && npm run typecheck
 ```
+
+## 오늘의 연결 (모드 1)
+
+가장 최근 아침 글(또는 적어 넣은 문장)을 받아 과거 아침 글의 문장 전체에서 둘을 고릅니다. 설계는 [계획서 §9](docs/plan-v0.3.md).
+
+- **관련된 문장**: 유사도가 가장 높은 과거 문장.
+- **의외의 문장**: 오늘 문장 A와 중간쯤 닿는 다리 문장 B를 고르고, B와는 가깝지만 A와는 먼 문장 C를 고릅니다(ABC 연결). 다리 문장도 함께 보여 줍니다.
+- 각 쌍에 대해 로컬 모델이 심리상담가이자 예술가의 목소리로 짧은 글을 씁니다. 형식은 모델이 고릅니다. 프롬프트는 `backend/app/prompts/connection_persona.md`에 있고 직접 고칠 수 있습니다.
+- 일기는 문장 단위로 인덱싱됩니다. 보여 준 문장은 `connection_log`에 id와 점수만 기록되고(본문 없음), 자주 나온 문장은 감점됩니다. "다시 고르기"는 이미 보여 준 문장을 뺍니다.
+- 입력 문장은 URL이 아니라 POST 본문으로 보내서 접근 로그에 남지 않습니다.
 
 ## 개인 기록 보호
 

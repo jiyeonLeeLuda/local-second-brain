@@ -2,8 +2,8 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "스터디 Q&A · Local Second Brain",
-  description: "내 스터디 노트에 질문하고 출처와 함께 답을 받는 로컬 RAG",
+  title: "Local Second Brain",
+  description: "아침 글의 오늘의 연결과 스터디 노트 Q&A를 로컬 모델로",
 };
 
 export const viewport: Viewport = {

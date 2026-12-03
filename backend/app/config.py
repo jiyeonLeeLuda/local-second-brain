@@ -57,8 +57,20 @@ class Settings(BaseSettings):
     chunk_max_chars: int = 1200
     chunk_min_chars: int = 40
 
+    # Journal is chunked per sentence (plan §9-1); shorter fragments are dropped.
+    journal_min_sentence_chars: int = 12
+
     # Retrieval
     search_top_k: int = 5
+
+    # Mode 1 "오늘의 연결" (plan §9-2). Percentiles are ranks within the candidate pool.
+    connection_bridge_band: tuple[float, float] = (0.55, 0.85)  # where the bridge B may sit
+    connection_far_max_percentile: float = 0.40  # the surprise C must be this far from A
+    connection_bridge_tries: int = 6  # bridges sampled per request (one DB query each)
+    connection_dedup_score: float = 0.95  # above this a candidate is the same sentence
+    connection_hub_penalty: float = 0.02  # score penalty per previous exposure
+    connection_max_input_sentences: int = 40
+    connection_temperature: float = 0.8
 
     # Web
     cors_origins: list[str] = ["http://localhost:3000"]

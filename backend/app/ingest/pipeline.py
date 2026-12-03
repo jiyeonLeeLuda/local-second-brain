@@ -24,11 +24,24 @@ log = logging.getLogger(__name__)
 SUPPORTED_SUFFIXES = {".md", ".markdown", ".txt"}
 
 # Defaults until the labeling step (Phase 2) exists. Frontmatter `sensitivity` overrides.
-DEFAULT_SENSITIVITY = {"memo": "private", "study": "semi", "en-docs": "public", "research": "semi"}
+DEFAULT_SENSITIVITY = {
+    "journal": "private",
+    "memo": "private",
+    "study": "semi",
+    "en-docs": "public",
+    "research": "semi",
+}
 
-# Journal rows must live in the `private` schema with separate DB grants (plan §12).
-# That arrives in Phase 3, so importing journal is refused until then.
+# Journal import was opened on 2026-12-03 for mode 1 (plan §9). The separate `private`
+# schema with its own DB grants (plan §12) is still pending: today the app is the only
+# DB client, so the schema split must land before any second DB account (MCP, jobs).
 INGESTIBLE_SOURCES = tuple(DEFAULT_SENSITIVITY)
+
+
+def _min_chars(settings: Settings, source_type: str) -> int:
+    if source_type == "journal":
+        return settings.journal_min_sentence_chars
+    return settings.chunk_min_chars
 
 
 @dataclass
@@ -113,7 +126,7 @@ def ingest_source(
                 doc.body,
                 title=doc.title,
                 max_chars=settings.chunk_max_chars,
-                min_chars=settings.chunk_min_chars,
+                min_chars=_min_chars(settings, source_type),
             )
             vectors = embedder.embed([d.embedding_text() for d in drafts]) if drafts else []
 

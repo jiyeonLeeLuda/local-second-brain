@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { AnswerPanel } from "@/components/AnswerPanel/AnswerPanel";
+import { ConnectionsWorkspace } from "@/components/Connections/ConnectionsWorkspace";
 import { ErrorNotice } from "@/components/ErrorNotice/ErrorNotice";
 import { ModeTabs, type Mode } from "@/components/ModeTabs/ModeTabs";
 import { QuestionForm } from "@/components/QuestionForm/QuestionForm";
@@ -26,11 +27,17 @@ interface Searched {
   result: SearchResponse;
 }
 
+const MODE_HINTS: Record<Mode, string> = {
+  connect: "오늘 쓴 글과 닿아 있는 과거 문장, 그리고 멀리서 온 문장을 하나씩",
+  ask: "노트에서 찾은 근거로 답하고 출처를 표시합니다",
+  search: "LLM 없이 관련 노트 조각만 찾습니다",
+};
+
 const askFn = (question: string, signal: AbortSignal) => api.ask({ question, k: TOP_K }, signal);
 const searchFn = (query: string, signal: AbortSignal) => api.search(query, TOP_K, signal);
 
 export function StudyWorkspace() {
-  const [mode, setMode] = useState<Mode>("ask");
+  const [mode, setMode] = useState<Mode>("connect");
   const ask = useRequest(askFn);
   const search = useRequest(searchFn);
   const seqRef = useRef(0);
@@ -39,7 +46,7 @@ export function StudyWorkspace() {
   const [answered, setAnswered] = useState<Answered | null>(null);
   const [searched, setSearched] = useState<Searched | null>(null);
 
-  const current = mode === "ask" ? ask : search;
+  const current = mode === "search" ? search : ask;
   const loading = current.state.status === "loading";
   // 로딩 중이거나 직전 요청이 실패했으면 아래 결과는 "이전 결과"로 흐리게 보여준다.
   const stale = loading || current.state.status === "error";
@@ -59,10 +66,13 @@ export function StudyWorkspace() {
     <div className={styles.workspace}>
       <div className={styles.toolbar}>
         <ModeTabs value={mode} onChange={setMode} />
-        <span className={styles.modeHint}>
-          {mode === "ask" ? "노트에서 찾은 근거로 답하고 출처를 표시합니다" : "LLM 없이 관련 노트 조각만 찾습니다"}
-        </span>
+        <span className={styles.modeHint}>{MODE_HINTS[mode]}</span>
       </div>
+
+      {mode === "connect" && <ConnectionsWorkspace />}
+
+      {mode !== "connect" && (
+        <>
 
       <QuestionForm
         placeholder={mode === "ask" ? "스터디 노트에 질문하기" : "검색어 입력"}
@@ -93,6 +103,8 @@ export function StudyWorkspace() {
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

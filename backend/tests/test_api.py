@@ -78,9 +78,15 @@ def test_ask_without_index_does_not_call_llm(client_factory):
     assert chat.messages is None
 
 
-def test_journal_ingest_is_rejected(client_factory):
-    resp = client_factory().post("/api/ingest", json={"source_type": "journal"})
+def test_unknown_source_is_rejected(client_factory):
+    resp = client_factory().post("/api/ingest", json={"source_type": "inbox"})
     assert resp.status_code == 400
+
+
+def test_connections_404_without_journal(client_factory):
+    resp = client_factory().post("/api/connections", json={})
+    assert resp.status_code == 404
+    assert "아침 글" in resp.json()["detail"]
 
 
 # Fields the frontend reads (frontend/src/lib/api/types.ts). Extra backend fields are fine.
