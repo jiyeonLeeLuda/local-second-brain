@@ -69,6 +69,7 @@
 - **맥북 = 개발 환경**: 오르카로 코딩. demo-data와 개발용 Postgres(Docker)로만 테스트
 - **맥미니 = 운영 서버**: 화면 없이 상시 가동. 실제 개인 기록(비공개 볼트, 별도 비공개 레포로 동기화. `.env`의 `HOST_NOTES_DIR`를 컨테이너 `/notes`에 읽기 전용으로 마운트하고, 소스별 폴더는 `SOURCE_DIRS`로 `NOTES_DIR` 기준 상대 경로 또는 절대 경로로 지정), 운영용 Postgres, Lemonade(LLM·임베딩 서버) 실행
 - **코드 이동**: 맥북에서 `git push` → 맥미니에서 `git pull` 후 `docker compose up -d --build`. 처음엔 `deploy.sh` 한 줄 스크립트로 시작하고, 자동 배포(GitHub Actions)는 나중에 선택
+- **매일 자동 갱신 (2026-12-03 추가)**: 맥미니 launchd 사용자 에이전트가 매일 09:00에 볼트 pull → 변경 시 재배포 → 인덱싱(`scripts/daily_refresh.sh`, 설치 `scripts/install_daily_refresh.sh`). gui 도메인에서 돌려야 Docker 빌드가 키체인을 읽을 수 있음. GitHub Actions 없이 맥미니가 당겨 가는 방식 유지
 - **모델 호출**: 맥북 개발 중에도 LLM과 임베딩은 맥미니 Lemonade를 Tailscale 주소로 호출. `LLM_BASE_URL`, `EMBED_BASE_URL` 환경변수로 기기별 주소만 다르게 설정
 - **DB 스키마 동기화**: 맥북·맥미니 DB는 분리하고 마이그레이션 도구(Alembic)로 구조만 맞춤. 맥북에서 운영 DB를 직접 건드리지 않음
 
