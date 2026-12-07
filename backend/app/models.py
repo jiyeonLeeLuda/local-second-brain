@@ -102,3 +102,31 @@ class ConnectionLog(Base):
     surprise_score_to_bridge: Mapped[float | None] = mapped_column(Float)
     seed: Mapped[int | None] = mapped_column(Integer)
     generated: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class InsightLog(Base):
+    """One row per "오늘의 연결" answer (one direction): ids and scores only, never text.
+    Feeds the hub penalty and later evaluation. Supersedes ConnectionLog (2026-12-07)."""
+
+    __tablename__ = "insight_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    direction: Mapped[str] = mapped_column(String(16))  # "link" | "contradiction" | "assumption"
+    input_kind: Mapped[str] = mapped_column(String(16))  # "journal" | "text"
+    input_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("entries.id", ondelete="SET NULL")
+    )
+    evidence_kind: Mapped[str | None] = mapped_column(String(8))  # "journal" | "general"
+    evidence_chunk_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chunks.id", ondelete="SET NULL"), index=True
+    )
+    bridge_chunk_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chunks.id", ondelete="SET NULL")
+    )
+    score: Mapped[float | None] = mapped_column(Float)
+    seed: Mapped[int | None] = mapped_column(Integer)
+    generated: Mapped[bool] = mapped_column(Boolean, default=False)
+    parsed: Mapped[bool] = mapped_column(Boolean, default=False)

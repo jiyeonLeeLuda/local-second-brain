@@ -25,7 +25,9 @@ def engine():
         pytest.skip(f"test database not reachable: {TEST_DB_URL}")
     with engine.begin() as conn:
         conn.execute(
-            text("DROP TABLE IF EXISTS connection_log, chunks, entries, alembic_version CASCADE")
+            text(
+                "DROP TABLE IF EXISTS insight_log, connection_log, chunks, entries, alembic_version CASCADE"
+            )
         )
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", TEST_DB_URL)
@@ -38,7 +40,9 @@ def engine():
 @pytest.fixture
 def session(engine):
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE connection_log, chunks, entries RESTART IDENTITY CASCADE"))
+        conn.execute(
+            text("TRUNCATE insight_log, connection_log, chunks, entries RESTART IDENTITY CASCADE")
+        )
     s = sessionmaker(bind=engine, expire_on_commit=False)()
     yield s
     s.close()

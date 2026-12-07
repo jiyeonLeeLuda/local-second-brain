@@ -28,7 +28,7 @@ interface Searched {
 }
 
 const MODE_HINTS: Record<Mode, string> = {
-  connect: "오늘 쓴 글과 닿아 있는 과거 문장, 그리고 멀리서 온 문장을 하나씩",
+  connect: "지금의 고민을 과거 아침 글과 맞대어 연결, 모순, 숨은 가정을 하나씩 근거와 함께",
   ask: "노트에서 찾은 근거로 답하고 출처를 표시합니다",
   search: "LLM 없이 관련 노트 조각만 찾습니다",
 };

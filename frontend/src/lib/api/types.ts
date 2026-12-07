@@ -57,8 +57,12 @@ export interface AskResponse {
 }
 
 /** 모드 1 "오늘의 연결" (plan §9). */
+export type InsightDirection = "link" | "contradiction" | "assumption";
+
 export interface ConnectionRequest {
-  /** 비우면 가장 최근 아침 글을 입력으로 쓴다. */
+  /** 연결 / 모순 / 가정 중 하나. 화면은 셋을 각각 요청한다. */
+  direction: InsightDirection;
+  /** 지금의 고민. 비우면 가장 최근 아침 글을 입력으로 쓴다. */
   text?: string;
   /** YYYY-MM-DD. text가 없을 때 쓸 아침 글의 날짜 */
   date?: string;
@@ -74,13 +78,25 @@ export interface ConnectionPick {
   date: string | null;
   file_path: string;
   text: string;
-  /** 코사인 유사도. 관련 문장은 입력과, 의외 문장은 다리와의 값 */
+  /** 코사인 유사도. 연결의 과거 문장은 다리와, 나머지는 고민과의 값 */
   score: number;
   /** 후보 안에서의 순위. 1 = 가장 가까움 */
   percentile: number;
 }
 
+export interface ConnectionEvidence {
+  /** journal = 내 과거 문장, general = 모델의 일반 지식(이론·연구). 확인 필요 */
+  kind: "journal" | "general";
+  chunk: ConnectionPick | null;
+  /** 연결에서만: 고민과 과거 문장을 이어 준 다리 문장 */
+  bridge: ConnectionPick | null;
+  /** 과거 문장과 고민의 유사도 */
+  score_to_input: number | null;
+  theory: string | null;
+}
+
 export interface ConnectionResponse {
+  direction: InsightDirection;
   input: {
     kind: "journal" | "text";
     date: string | null;
@@ -89,17 +105,15 @@ export interface ConnectionResponse {
   };
   candidates: number;
   seed: number;
-  related: {
-    chunk: ConnectionPick;
-    input_sentence: string;
-    generated: string | null;
-  };
-  surprise: {
-    chunk: ConnectionPick;
-    bridge: ConnectionPick | null;
-    input_sentence: string;
-    score_to_input: number;
-    generated: string | null;
-  };
+  /** 근거와 맞닿은 고민 문장. 일반 지식 근거면 null */
+  input_sentence: string | null;
+  evidence: ConnectionEvidence | null;
+  /** 모순·가정에서 모델에 보여 준 가까운 문장들 */
+  near: ConnectionPick[];
+  assumption: string | null;
+  reason: string | null;
+  question: string | null;
+  /** 모델 답을 JSON으로 읽지 못했을 때의 원문 */
+  raw: string | null;
   shown_chunk_ids: number[];
 }

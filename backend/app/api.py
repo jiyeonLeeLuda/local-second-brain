@@ -12,7 +12,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.connections import NoJournalError, find_connections
+from app.connections import Direction, NoJournalError, find_connections
 from app.db import session_dep
 from app.ingest.pipeline import INGESTIBLE_SOURCES, ingest_source
 from app.llm.chat import ChatModel, make_chat
@@ -54,6 +54,7 @@ class AskRequest(BaseModel):
 class ConnectionRequest(BaseModel):
     """POST body on purpose: the text must never appear in a URL or an access log."""
 
+    direction: Direction = "link"  # one of DIRECTIONS; the UI asks for all three
     text: str | None = Field(default=None, max_length=5000)
     date: dt.date | None = None  # journal entry to use when `text` is empty; default latest
     seed: int | None = Field(default=None, ge=0, lt=1 << 31)
@@ -157,6 +158,7 @@ def create_app() -> FastAPI:
                 settings,
                 embedder,
                 chat if body.generate else None,
+                direction=body.direction,
                 text=body.text,
                 date=body.date,
                 seed=body.seed,
