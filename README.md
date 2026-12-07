@@ -109,6 +109,8 @@ cp .env.example .env   # POSTGRES_PASSWORD, HOST_NOTES_DIR=<볼트 경로>, SOUR
 - cron이 아니라 launchd **gui 도메인** 에이전트를 쓰는 이유: Docker Desktop이 빌드할 때 로그인 키체인을 읽으므로, 콘솔에 로그인된 사용자 세션 안에서 돌아야 합니다. SSH 세션에서 `./deploy.sh`를 돌리면 `keychain cannot be accessed` 오류가 납니다.
 - 맥미니는 잠자기가 꺼져 있어야 합니다 (`pmset -g`의 `sleep 0`). 9시에 꺼져 있었다면 그날은 건너뜁니다.
 
+아이폰에서 받아쓴 아침 글을 볼트 저장소로 바로 보내는 단축어는 [docs/iphone-morning-page-shortcut.md](docs/iphone-morning-page-shortcut.md)를 따릅니다.
+
 ## 평가
 
 ```bash
