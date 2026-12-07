@@ -464,7 +464,10 @@ _ANSWER_RULES = (
 )
 
 _PICK_RULES = (
-    "- index: 위 목록에서 고른 문장 번호. 답마다 다른 문장을 고른다. 맞는 문장이 없으면 0.\n"
+    "- index: 위 목록에서 고른 문장의 번호. 목록에 적힌 번호 그대로 (1부터 시작). 답마다 다른 문장을 "
+    "고른다. 맞는 문장이 없으면 0.\n"
+    "- date: 고른 문장 앞의 [날짜] 그대로. index가 0이면 빈 문자열.\n"
+    "- quote: 고른 문장의 첫 부분을 열 글자 이상 토씨 하나 바꾸지 않고 그대로. index가 0이면 빈 문자열.\n"
     "- theory: index가 0일 때만. 근거가 되는 보편적 이론이나 알려진 연구 결과를 한 문장으로 "
     "(이름을 지어내지 말고, 널리 알려진 것만). index가 0이 아니면 빈 문자열.\n" + _ANSWER_RULES
 )
@@ -483,8 +486,10 @@ def build_link_messages(persona: str, concern: str, links: list[_Link]) -> list[
         "거쳐 이어집니다. 쌍마다 이 사람이 생각해 본 적 없을 법한 잠재적 연결점을 찾고, 왜 "
         "이어진다고 보는지 (다리가 있으면 다리를 포함해) 이유를 밝혀 주세요. 쌍의 수만큼 답합니다.",
         "",
-        'JSON 객체 하나만 출력합니다: {"answers": [{"pair": 1, "reason": "...", "question": "..."}, ...]}',
-        "- pair: 쌍 번호.",
+        'JSON 객체 하나만 출력합니다: {"answers": [{"pair": 1, "date": "YYYY-MM-DD", "reason": "...", '
+        '"question": "..."}, ...]}',
+        "- pair: 쌍 번호, 목록에 적힌 그대로 (1부터 시작).",
+        "- date: 그 쌍의 과거의 문장 앞에 적힌 날짜 그대로.",
         _ANSWER_RULES,
     ]
     return [{"role": "system", "content": persona}, {"role": "user", "content": "\n".join(parts)}]
@@ -502,8 +507,9 @@ def build_contradiction_messages(
         "놓치고 있을 법한 부분입니다. 반대 방향을 가리키거나, 고민의 전제와 어긋나거나, 고민이 "
         "참이라면 설명되지 않는 문장이면 됩니다. 억지로 채우지는 마세요. 서로 다른 각도의 답이 좋습니다. "
         "맞는 문장이 모자라면 index 0에 보편적 이론이나 알려진 연구 결과를 근거로 한 답을 넣어도 됩니다.\n\n"
-        'JSON 객체 하나만 출력합니다: {"answers": [{"index": 번호 또는 0, "theory": "...", '
-        '"reason": "...", "question": "..."}, ...]}\n' + _PICK_RULES
+        'JSON 객체 하나만 출력합니다: {"answers": [{"index": 번호 또는 0, "date": "YYYY-MM-DD", '
+        '"quote": "고른 문장 앞부분", "theory": "...", "reason": "...", "question": "..."}, ...]}\n'
+        + _PICK_RULES
     )
     return [{"role": "system", "content": persona}, {"role": "user", "content": user}]
 
@@ -521,7 +527,8 @@ def build_assumption_messages(
         "합니다. 가정마다 그것이 흔들리는 근거를 위 문장들에서 찾고, 없으면 0을 적고 보편적 이론이나 "
         "알려진 연구 결과를 근거로 삼으세요.\n\n"
         'JSON 객체 하나만 출력합니다: {"answers": [{"assumption": "...", "index": 번호 또는 0, '
-        '"theory": "...", "reason": "...", "question": "..."}, ...]}\n'
+        '"date": "YYYY-MM-DD", "quote": "고른 문장 앞부분", "theory": "...", "reason": "...", '
+        '"question": "..."}, ...]}\n'
         "- assumption: 찾은 암묵적 가정을 한 문장으로.\n" + _PICK_RULES
     )
     return [{"role": "system", "content": persona}, {"role": "user", "content": user}]
@@ -635,6 +642,69 @@ def _int(data: dict, key: str, upper: int) -> int:
     return i if 1 <= i <= upper else 0
 
 
+_WS = re.compile(r"\s+")
+
+
+def _norm(text: str) -> str:
+    return _WS.sub("", text).strip("\"'‘’“”.…")
+
+
+def resolve_pick(item: dict, offered: list[_Candidate]) -> _Candidate | None | int:
+    """Which offered sentence the model meant. Returns the candidate, 0 when it chose none
+    (index 0), or None when its answer cannot be trusted.
+
+    Small models miscount list numbers (0-based, off by one), so the quote wins over the
+    date, and the date over the index. A quote that matches nothing offered (for example
+    a sentence from the concern itself) makes the pick untrusted."""
+    quote = _norm(_text(item, "quote") or "")
+    if len(quote) >= 6:
+        hits = [c for c in offered if quote in _norm(c.text) or _norm(c.text) in quote]
+        if len(hits) == 1:
+            return hits[0]
+        if not hits:
+            return None
+        offered = hits  # several share the quoted opening: let date / index decide
+    date = _text(item, "date") or ""
+    by_date = [c for c in offered if c.date and c.date.isoformat() == date]
+    if len(by_date) == 1:
+        return by_date[0]
+    i = _int(item, "index", len(offered))
+    if by_date and i and offered[i - 1] in by_date:
+        return offered[i - 1]
+    if by_date:
+        return by_date[0]
+    if i:
+        return offered[i - 1]
+    if quote or date:
+        return None  # it named something, but nothing we offered
+    return 0
+
+
+_DATE_MENTION = re.compile(
+    r"(\d{4})\s*[-.년]\s*(\d{1,2})\s*[-.월]\s*(\d{1,2})(?:\s*일)?|(\d{1,2})\s*월\s*(\d{1,2})\s*일"
+)
+
+
+def fix_reason_dates(reason: str | None, evidence_date: dt.date | None) -> str | None:
+    """Small models copy the wrong date label into the reason (off by one in their own
+    list) while the quoted sentence is right. When the reason mentions exactly one
+    distinct date and it is not the evidence's, write the evidence's date instead."""
+    if not reason or evidence_date is None:
+        return reason
+    found: set[tuple[int, int]] = set()
+    for m in _DATE_MENTION.finditer(reason):
+        if m.group(1):
+            found.add((int(m.group(2)), int(m.group(3))))
+        else:
+            found.add((int(m.group(4)), int(m.group(5))))
+    if len(found) != 1:
+        return reason
+    (month, day) = next(iter(found))
+    if (month, day) == (evidence_date.month, evidence_date.day):
+        return reason
+    return _DATE_MENTION.sub(evidence_date.isoformat(), reason)
+
+
 # ---------------------------------------------------------------- entry point
 
 
@@ -705,12 +775,20 @@ def find_connections(
             if data is None:
                 result.raw = raw
             else:
-                # Match by "pair" number, falling back to position.
+                # Match by the far sentence's date, then the "pair" number, then position.
                 for pos, item in enumerate(data):
-                    i = _int(item, "pair", len(links)) or (pos + 1 if pos < len(links) else 0)
+                    date = _text(item, "date") or ""
+                    by_date = [
+                        k + 1
+                        for k, link in enumerate(links)
+                        if link.far.date and link.far.date.isoformat() == date
+                    ]
+                    i = by_date[0] if len(by_date) == 1 else 0
+                    i = i or _int(item, "pair", len(links)) or (pos + 1 if pos < len(links) else 0)
                     if i and result.answers[i - 1].reason is None:
-                        result.answers[i - 1].reason = _text(item, "reason")
-                        result.answers[i - 1].question = _text(item, "question")
+                        target = result.answers[i - 1]
+                        target.reason = _text(item, "reason")
+                        target.question = _text(item, "question")
     else:
         near = _near(pool, settings)
         result.near = [c.pick() for c in near]
@@ -724,28 +802,33 @@ def find_connections(
             if data is None:
                 result.raw = raw
             else:
-                used: set[int] = set()
+                used: set[int] = set()  # chunk ids already used as evidence
                 for item in data:
                     if len(result.answers) >= count:
                         break
                     answer = Answer(reason=_text(item, "reason"), question=_text(item, "question"))
                     if direction == "assumption":
                         answer.assumption = _text(item, "assumption")
-                    i = _int(item, "index", len(near))
-                    if i and i not in used:
-                        used.add(i)
-                        chosen = near[i - 1]
+                    chosen = resolve_pick(item, near)
+                    if chosen is None:
+                        continue  # points at nothing we offered: not trusted
+                    if chosen == 0:
+                        theory = _text(item, "theory")
+                        if theory is None:
+                            continue
+                        answer.evidence = Evidence("general", theory=theory)
+                    else:
+                        if chosen.chunk_id in used:
+                            continue  # the same sentence twice: drop the duplicate
+                        used.add(chosen.chunk_id)
                         answer.input_sentence = inp.sentences[chosen.input_idx]
                         answer.evidence = Evidence(
                             "journal", chunk=chosen.pick(), score_to_input=chosen.score
                         )
-                    elif not i:
-                        theory = _text(item, "theory")
-                        answer.evidence = Evidence("general", theory=theory) if theory else None
-                    else:
-                        continue  # the same sentence twice: drop the duplicate
-                    if answer.evidence is None and answer.reason is None:
+                    if answer.reason is None and answer.question is None:
                         continue
+                    if answer.evidence and answer.evidence.chunk:
+                        answer.reason = fix_reason_dates(answer.reason, answer.evidence.chunk.date)
                     result.answers.append(answer)
                 if not result.answers:
                     result.raw = raw
@@ -786,7 +869,9 @@ __all__ = [
     "NoJournalError",
     "Pick",
     "find_connections",
+    "fix_reason_dates",
     "parse_model_json",
+    "resolve_pick",
     "salvage_answers",
     "split_sentences",
 ]

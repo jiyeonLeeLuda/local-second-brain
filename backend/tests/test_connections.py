@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.connections import (
     NoJournalError,
     find_connections,
+    fix_reason_dates,
     parse_model_json,
     salvage_answers,
     split_sentences,
@@ -165,6 +166,63 @@ def test_truncated_output_still_yields_the_complete_answers(journal, session, se
     r = find_connections(session, settings, embedder, chat, direction="contradiction", seed=2)
     assert len(chat.calls) == 1  # salvaged, so no retry
     assert len(r.answers) == 1 and r.answers[0].reason == "모순 이유 1" and r.raw is None
+
+
+def test_quote_and_date_override_a_miscounted_index(journal, session, settings, embedder):
+    r = find_connections(session, settings, embedder, None, direction="contradiction", seed=2)
+    near = r.near
+    assert len(near) >= 3
+    # scripted model counted from 0: index 1 but quoted the second sentence
+    item = {"index": 1, "date": near[1].date.isoformat(), "quote": near[1].text[:12]}
+    chat = ScriptedChat(
+        [json.dumps({"answers": [dict(item, reason="r", question="q?")]}, ensure_ascii=False)]
+    )
+    r2 = find_connections(session, settings, embedder, chat, direction="contradiction", seed=2)
+    assert r2.answers[0].evidence.chunk.chunk_id == near[1].chunk_id
+
+    # a quote that matches nothing offered (the concern itself) is not trusted
+    bad = {
+        "index": 1,
+        "date": near[0].date.isoformat(),
+        "quote": "할머니의 김치 냄새가 생각났다",
+        "reason": "r",
+        "question": "q?",
+    }
+    r3 = find_connections(
+        session,
+        settings,
+        embedder,
+        ScriptedChat([json.dumps({"answers": [bad]}, ensure_ascii=False)]),
+        direction="contradiction",
+        seed=2,
+    )
+    assert r3.answers == []
+
+    # index 0 with a theory is still a general answer; without one it is dropped
+    general = {"index": 0, "date": "", "quote": "", "theory": "T", "reason": "r", "question": "q?"}
+    r4 = find_connections(
+        session,
+        settings,
+        embedder,
+        ScriptedChat([json.dumps({"answers": [general]}, ensure_ascii=False)]),
+        direction="contradiction",
+        seed=2,
+    )
+    assert r4.answers[0].evidence.kind == "general"
+
+
+def test_fix_reason_dates_only_when_one_wrong_date_is_mentioned():
+    d = dt.date(2026, 11, 14)
+    assert (
+        fix_reason_dates("11 월 13 일 문장은 그렇다. 11월 13일에도.", d)
+        == "2026-11-14 문장은 그렇다. 2026-11-14에도."
+    )
+    assert fix_reason_dates("2026-11-13 의 문장은", d) == "2026-11-14 의 문장은"
+    assert fix_reason_dates("2026-11-14 의 문장은", d) == "2026-11-14 의 문장은"  # already right
+    two = "11월 13일과 11월 10일 사이"
+    assert fix_reason_dates(two, d) == two  # two dates: leave it
+    assert fix_reason_dates("날짜 없음", d) == "날짜 없음"
+    assert fix_reason_dates(None, d) is None
 
 
 def test_link_gives_three_distinct_far_sentences(journal, session, settings, embedder):
