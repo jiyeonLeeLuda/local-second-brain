@@ -15,8 +15,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
-    // 로컬 LLM 응답은 수십 초가 걸릴 수 있다. 기본 프록시 타임아웃(30초)을 늘린다.
-    proxyTimeout: 180_000,
+    // 로컬 LLM 응답은 수십 초에서 몇 분이 걸릴 수 있다(세 답을 한 번에). 백엔드 llm_timeout_s(300초)보다 길게.
+    proxyTimeout: 360_000,
   },
   async rewrites() {
     return [

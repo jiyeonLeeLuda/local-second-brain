@@ -30,6 +30,7 @@ class OpenAIChat:
         self.model_name = settings.llm_model
         self.disable_thinking = settings.llm_disable_thinking
         self.max_tokens = settings.llm_max_tokens
+        self.timeout_s = settings.llm_timeout_s
         self._client = client or httpx.Client(
             base_url=settings.llm_base_url.rstrip("/") + "/",
             headers={"Authorization": f"Bearer {settings.llm_api_key}"},
@@ -52,6 +53,8 @@ class OpenAIChat:
             resp = self._client.post("chat/completions", json=body)
             resp.raise_for_status()
             content = resp.json()["choices"][0]["message"]["content"] or ""
+        except httpx.TimeoutException as exc:
+            raise ModelServerError(f"chat request timed out after {self.timeout_s:.0f}s") from exc
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
             raise ModelServerError(f"chat request failed: {exc}") from exc
         return strip_thinking(content)

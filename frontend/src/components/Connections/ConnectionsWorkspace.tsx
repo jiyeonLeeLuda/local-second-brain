@@ -17,7 +17,8 @@ const connectFn = (body: ConnectionRequest, signal: AbortSignal) => api.connecti
 
 /**
  * 오늘의 연결 (plan §9, 2026-12-07). 입력창의 글이 "지금의 고민"이고, 비워 두면 가장 최근 아침 글.
- * 연결 / 모순 / 가정 세 방향을 각각 요청해 먼저 끝나는 카드부터 보여 준다.
+ * 연결 / 모순 / 가정 세 방향을 차례로 요청해 끝나는 카드부터 보여 준다. 로컬 모델 서버는 한 번에
+ * 하나씩 답하므로 동시에 보내면 뒤의 요청이 줄 서다 시간 초과가 난다 (2026-12-07 맥미니에서 확인).
  * 카드별 "다시 고르기"는 같은 입력으로 지금까지 보여준 문장을 빼고 그 방향만 다시 고른다.
  */
 export function ConnectionsWorkspace() {
@@ -25,6 +26,8 @@ export function ConnectionsWorkspace() {
   const inputId = useId();
   // 이번 입력에 대해 이미 보여준 문장 id (세 카드 공통). 입력이 바뀌면 비운다.
   const shownRef = useRef<{ text: string; ids: number[] }>({ text: "", ids: [] });
+  // 진행 중인 "세 방향으로 보기" 실행의 번호. 취소나 새 실행이 오면 남은 방향은 건너뛴다.
+  const runIdRef = useRef(0);
 
   const link = useRequest(connectFn);
   const contradiction = useRequest(connectFn);
@@ -46,11 +49,15 @@ export function ConnectionsWorkspace() {
     if (data) shownRef.current.ids = [...shownRef.current.ids, ...data.shown_chunk_ids];
   }
 
-  function runAll() {
+  async function runAll() {
     const trimmed = text.trim();
     shownRef.current = { text: trimmed, ids: [] };
     const seed = newSeed();
-    for (const d of DIRECTIONS) void runOne(d, trimmed, seed);
+    const runId = ++runIdRef.current;
+    for (const d of DIRECTIONS) {
+      if (runIdRef.current !== runId) return; // 취소되었거나 새 실행이 시작됨
+      await runOne(d, trimmed, seed);
+    }
   }
 
   function reroll(direction: InsightDirection) {
@@ -60,19 +67,20 @@ export function ConnectionsWorkspace() {
   }
 
   function cancelAll() {
+    runIdRef.current += 1;
     for (const d of DIRECTIONS) requests[d].cancel();
   }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!anyLoading) runAll();
+    if (!anyLoading) void runAll();
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      if (!anyLoading) runAll();
+      if (!anyLoading) void runAll();
     }
   }
 

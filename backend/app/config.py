@@ -34,7 +34,8 @@ class Settings(BaseSettings):
     llm_base_url: str = "http://localhost:13305/api/v1"
     llm_api_key: str = "local"
     llm_model: str = "Qwen3.5-9B-GGUF"
-    llm_timeout_s: float = 120.0
+    # Three answers in one call take 60-120 s on the Mac mini; queued calls wait longer.
+    llm_timeout_s: float = 300.0
     llm_disable_thinking: bool = True
     # Three JSON answers run past typical server defaults (a run was cut mid-string on 2026-12-07).
     llm_max_tokens: int = 3000

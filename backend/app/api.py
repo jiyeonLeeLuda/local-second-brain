@@ -65,10 +65,14 @@ class ConnectionRequest(BaseModel):
 
 def _model_unavailable(exc: ModelServerError) -> HTTPException:
     log.warning("model server error: %s", exc)
-    return HTTPException(
-        status_code=503,
-        detail="모델 서버에 연결할 수 없습니다. LLM_BASE_URL / EMBED_BASE_URL 설정과 서버 상태를 확인하세요.",
-    )
+    if "timed out" in str(exc):
+        detail = (
+            "모델 서버가 제한 시간 안에 답하지 않았습니다. 다른 요청이 앞에 있었거나 답이 길어서일 수 "
+            "있습니다. 잠시 뒤 다시 시도해 주세요."
+        )
+    else:
+        detail = "모델 서버에 연결할 수 없습니다. LLM_BASE_URL / EMBED_BASE_URL 설정과 서버 상태를 확인하세요."
+    return HTTPException(status_code=503, detail=detail)
 
 
 def create_app() -> FastAPI:
