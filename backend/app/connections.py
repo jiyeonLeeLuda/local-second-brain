@@ -2,23 +2,27 @@
 
 Input: what the user typed in the web input box (their current concern) or, when empty,
 the latest morning page. Against every past journal sentence we answer in three
-directions, each with evidence and a closing question:
+directions, each with several answers (default 3), each answer with evidence and a
+closing question:
 
-- LINK (연결): a past sentence that is potentially connected to the concern but that the
+- LINK (연결): past sentences that are potentially connected to the concern but that the
   user would not have thought of. Found with an ABC link: a bridge sentence B that sits
   in the middle of the similarity ranking to the concern A, and a sentence C that is
   close to B but far from A. The model explains why A and C may be connected.
-- CONTRADICTION (모순): a past sentence that could be read as contradicting the concern,
+- CONTRADICTION (모순): past sentences that could be read as contradicting the concern,
   something the user may be missing. Embeddings put "rest more" and "push harder" in the
-  same place, so we retrieve the nearest sentences and let the model pick the one that
-  points the other way.
-- ASSUMPTION (가정): an implicit, possibly wrong assumption hidden in the concern, with
+  same place, so we retrieve the nearest sentences and let the model pick the ones that
+  point the other way.
+- ASSUMPTION (가정): implicit, possibly wrong assumptions hidden in the concern, with
   evidence from a past sentence or, failing that, from general knowledge.
 
 Evidence is required (user's decision 2026-12-07). It is either a past journal sentence
 (verified: the model may only pick from the candidates it was given) or a general
 theory / known finding (the UI marks that as the model's own knowledge, to be checked).
-Every piece ends with one open question: the tool's purpose is to make the user think.
+Every answer ends with one open question: the tool's purpose is to make the user think.
+
+One chat call per direction returns all its answers as a JSON array, so asking for three
+answers costs about the same wall time as one.
 
 Scores are handled as percentile ranks within the corpus, not absolute values: the
 diary's shared voice moves the whole score distribution (experiments 2026-12-02).
@@ -98,6 +102,32 @@ class Evidence:
 
 
 @dataclass
+class Answer:
+    """One answer within a direction: evidence + reason + question."""
+
+    # The concern sentence the evidence was matched against (None for general evidence).
+    input_sentence: str | None = None
+    evidence: Evidence | None = None
+    assumption: str | None = None
+    reason: str | None = None
+    question: str | None = None
+
+    def chunk_ids(self) -> list[int]:
+        if self.evidence is None:
+            return []
+        return [p.chunk_id for p in (self.evidence.chunk, self.evidence.bridge) if p]
+
+    def as_dict(self) -> dict:
+        return {
+            "input_sentence": self.input_sentence,
+            "evidence": self.evidence.as_dict() if self.evidence else None,
+            "assumption": self.assumption,
+            "reason": self.reason,
+            "question": self.question,
+        }
+
+
+@dataclass
 class InsightResult:
     direction: Direction
     input_kind: str  # "journal" | "text"
@@ -106,22 +136,19 @@ class InsightResult:
     input_sentence_count: int
     candidates: int
     seed: int
-    # The concern sentence the evidence was matched against (None for general evidence).
-    input_sentence: str | None
-    evidence: Evidence | None
+    answers: list[Answer] = field(default_factory=list)
     # The sentences offered to the model (contradiction / assumption), for inspection.
     near: list[Pick] = field(default_factory=list)
-    assumption: str | None = None
-    reason: str | None = None
-    question: str | None = None
     # When the model's answer could not be parsed, its text as is.
     raw: str | None = None
 
     def shown_chunk_ids(self) -> list[int]:
-        if self.evidence is None:
-            return []
-        ids = [p.chunk_id for p in (self.evidence.chunk, self.evidence.bridge) if p]
-        return ids
+        seen: list[int] = []
+        for a in self.answers:
+            for cid in a.chunk_ids():
+                if cid not in seen:
+                    seen.append(cid)
+        return seen
 
     def as_dict(self) -> dict:
         return {
@@ -134,12 +161,8 @@ class InsightResult:
             },
             "candidates": self.candidates,
             "seed": self.seed,
-            "input_sentence": self.input_sentence,
-            "evidence": self.evidence.as_dict() if self.evidence else None,
+            "answers": [a.as_dict() for a in self.answers],
             "near": [p.as_dict() for p in self.near],
-            "assumption": self.assumption,
-            "reason": self.reason,
-            "question": self.question,
             "raw": self.raw,
             "shown_chunk_ids": self.shown_chunk_ids(),
         }
@@ -349,37 +372,58 @@ def _adjusted(c: _Candidate, settings: Settings) -> float:
 # ---------------------------------------------------------------- selection
 
 
-def _choose_link(
+@dataclass
+class _Link:
+    far: _Candidate
+    bridge: _Candidate | None
+    score: float  # far's similarity to the bridge, or to the input when there is no bridge
+
+
+def _choose_links(
     session: Session,
     settings: Settings,
     embedder: Embedder,
     pool: list[_Candidate],
     rng: random.Random,
-) -> tuple[_Candidate, _Candidate | None, float]:
-    """ABC: bridge B from the middle band, C close to B but far from the input.
-    Returns (C, B or None, C's similarity to B or to the input when there is no bridge)."""
+    count: int,
+) -> list[_Link]:
+    """ABC: bridges B from the middle band, C close to B but far from the input.
+    Up to `count` links with distinct C, preferring C from different days."""
     penalty = settings.connection_hub_penalty
     lo, hi = settings.connection_bridge_band
     bridges = [c for c in pool if lo <= c.percentile <= hi]
     rng.shuffle(bridges)
     far_ok = {c.chunk_id for c in pool if c.percentile <= settings.connection_far_max_percentile}
-    best: tuple[float, _Candidate, _Candidate] | None = None
+    triples: list[tuple[float, _Candidate, _Candidate]] = []
     for b in bridges[: settings.connection_bridge_tries]:
         sims = _similarities(session, embedder, _stored_vector(b.chunk_id))
         for c in pool:
             if c.chunk_id not in far_ok or c.entry_id == b.entry_id:
                 continue
-            value = sims.get(c.chunk_id, -1.0) - penalty * c.exposures
-            if best is None or value > best[0]:
-                best = (value, b, c)
-    if best is not None:
-        value, bridge, far = best
-        return far, bridge, value + penalty * far.exposures
+            triples.append((sims.get(c.chunk_id, -1.0) - penalty * c.exposures, b, c))
+    triples.sort(key=lambda t: t[0], reverse=True)
 
-    # Too little data for a bridge: fall back to a random far sentence.
-    far_pool = [c for c in pool if c.chunk_id in far_ok] or pool
-    far = rng.choice(far_pool)
-    return far, None, far.score
+    links: list[_Link] = []
+    used_chunks: set[int] = set()
+    used_entries: set[int] = set()
+    for strict in (True, False):  # first pass: one C per day; second pass: any unused C
+        for value, b, c in triples:
+            if len(links) >= count:
+                break
+            if c.chunk_id in used_chunks or (strict and c.entry_id in used_entries):
+                continue
+            links.append(_Link(c, b, value + penalty * c.exposures))
+            used_chunks.add(c.chunk_id)
+            used_entries.add(c.entry_id)
+
+    # Too little data for bridges: fill up with random far sentences.
+    if len(links) < count:
+        far_pool = [c for c in pool if c.chunk_id in far_ok and c.chunk_id not in used_chunks]
+        far_pool = far_pool or [c for c in pool if c.chunk_id not in used_chunks]
+        rng.shuffle(far_pool)
+        for c in far_pool[: count - len(links)]:
+            links.append(_Link(c, None, c.score))
+    return links
 
 
 def _near(pool: list[_Candidate], settings: Settings) -> list[_Candidate]:
@@ -411,75 +455,73 @@ def _numbered(cands: list[_Candidate]) -> str:
     return "\n".join(f"{i}. [{_date_label(c.date)}] {c.text}" for i, c in enumerate(cands, 1))
 
 
-_JSON_SHAPES = {
-    "link": '{"reason": "...", "question": "..."}',
-    "contradiction": '{"index": 번호 또는 0, "theory": "...", "reason": "...", "question": "..."}',
-    "assumption": (
-        '{"assumption": "...", "index": 번호 또는 0, "theory": "...", "reason": "...", '
-        '"question": "..."}'
-    ),
-}
+_ANSWER_RULES = (
+    "- reason: 이유. 두 문장에서 세 문장. 근거를 직접 가리키며 쓴다. 문장은 번호가 아니라 날짜로 "
+    "가리키고, 그 답의 근거가 아닌 다른 문장은 끌어오지 않는다.\n"
+    "- question: 그 답의 마지막에 던지는 열린 질문 하나. 예/아니오로 답할 수 없고, 이 사람만 답할 "
+    "수 있는 것.\n"
+    "- 값 안에서는 큰따옴표와 작은따옴표를 쓰지 않는다 (JSON이 깨진다)."
+)
 
 _PICK_RULES = (
-    "- index: 위 목록에서 고른 문장 번호. 어느 문장도 맞지 않으면 0.\n"
+    "- index: 위 목록에서 고른 문장 번호. 답마다 다른 문장을 고른다. 맞는 문장이 없으면 0.\n"
     "- theory: index가 0일 때만. 근거가 되는 보편적 이론이나 알려진 연구 결과를 한 문장으로 "
-    "(이름을 지어내지 말고, 널리 알려진 것만). index가 0이 아니면 빈 문자열.\n"
-    "- reason: 이유. 두 문장에서 네 문장. 근거(고른 문장이나 theory)를 직접 가리키며 쓴다. 문장은 "
-    "번호가 아니라 날짜로 가리키고, 고른 문장 외의 다른 후보는 끌어오지 않는다.\n"
-    "- question: 마지막에 던지는 열린 질문 하나. 예/아니오로 답할 수 없고, 이 사람만 답할 수 있는 것."
+    "(이름을 지어내지 말고, 널리 알려진 것만). index가 0이 아니면 빈 문자열.\n" + _ANSWER_RULES
 )
 
 
-def build_link_messages(persona: str, concern: str, far: Pick, bridge: Pick | None) -> list[dict]:
+def build_link_messages(persona: str, concern: str, links: list[_Link]) -> list[dict]:
     parts = ["[지금의 고민]", concern, ""]
-    if bridge:
-        parts += [f"[다리가 된 문장 · {_date_label(bridge.date)}]", bridge.text, ""]
-    parts += [f"[과거의 문장 · {_date_label(far.date)}]", far.text, ""]
-    if bridge:
-        parts.append(
-            "과거의 문장은 고민과 직접 보면 무관해 보이지만, 다리가 된 문장을 거치면 이어집니다. "
-            "이 사람이 생각해 본 적 없을 법한 잠재적 연결점을 찾고, 왜 이어진다고 보는지 "
-            "다리를 포함해 이유를 밝혀 주세요."
-        )
-    else:
-        parts.append(
-            "과거의 문장은 고민과 멀리 있습니다. 이 사람이 생각해 본 적 없을 법한 잠재적 연결점을 "
-            "찾고, 왜 이어진다고 보는지 이유를 밝혀 주세요."
-        )
+    for i, link in enumerate(links, 1):
+        parts.append(f"[쌍 {i}]")
+        if link.bridge:
+            parts.append(f"다리가 된 문장 · {_date_label(link.bridge.date)}: {link.bridge.text}")
+        parts.append(f"과거의 문장 · {_date_label(link.far.date)}: {link.far.text}")
+        parts.append("")
     parts += [
+        "각 쌍의 과거의 문장은 고민과 직접 보면 무관해 보입니다. 다리가 된 문장이 있으면 그것을 "
+        "거쳐 이어집니다. 쌍마다 이 사람이 생각해 본 적 없을 법한 잠재적 연결점을 찾고, 왜 "
+        "이어진다고 보는지 (다리가 있으면 다리를 포함해) 이유를 밝혀 주세요. 쌍의 수만큼 답합니다.",
         "",
-        "JSON 객체 하나만 출력합니다: " + _JSON_SHAPES["link"],
-        "- reason: 연결의 이유. 두 문장에서 네 문장. 과거의 문장을 날짜로 가리키며 쓴다.",
-        "- question: 마지막에 던지는 열린 질문 하나. 예/아니오로 답할 수 없고, 이 사람만 답할 수 있는 것.",
+        'JSON 객체 하나만 출력합니다: {"answers": [{"pair": 1, "reason": "...", "question": "..."}, ...]}',
+        "- pair: 쌍 번호.",
+        _ANSWER_RULES,
     ]
     return [{"role": "system", "content": persona}, {"role": "user", "content": "\n".join(parts)}]
 
 
-def build_contradiction_messages(persona: str, concern: str, near: list[_Candidate]) -> list[dict]:
+def build_contradiction_messages(
+    persona: str, concern: str, near: list[_Candidate], count: int
+) -> list[dict]:
     user = (
         "[지금의 고민]\n"
         f"{concern}\n\n"
         "[같은 사람이 다른 날 쓴, 가까운 주제의 문장들]\n"
         f"{_numbered(near)}\n\n"
-        "이 고민과 잠재적으로 모순이라 해석할 수도 있는 문장을 하나 고르세요. 이 사람이 놓치고 있을 "
-        "법한 부분입니다. 반대 방향을 가리키거나, 고민의 전제와 어긋나거나, 고민이 참이라면 "
-        "설명되지 않는 문장이면 됩니다. 억지로 고르지는 마세요. 어느 문장도 그렇지 않으면 0을 적고 "
-        "이 고민과 긴장 관계에 있는 보편적 이론이나 알려진 연구 결과를 근거로 삼으세요.\n\n"
-        "JSON 객체 하나만 출력합니다: " + _JSON_SHAPES["contradiction"] + "\n" + _PICK_RULES
+        f"이 고민과 잠재적으로 모순이라 해석할 수도 있는 문장을 최대 {count}개 고르세요. 이 사람이 "
+        "놓치고 있을 법한 부분입니다. 반대 방향을 가리키거나, 고민의 전제와 어긋나거나, 고민이 "
+        "참이라면 설명되지 않는 문장이면 됩니다. 억지로 채우지는 마세요. 서로 다른 각도의 답이 좋습니다. "
+        "맞는 문장이 모자라면 index 0에 보편적 이론이나 알려진 연구 결과를 근거로 한 답을 넣어도 됩니다.\n\n"
+        'JSON 객체 하나만 출력합니다: {"answers": [{"index": 번호 또는 0, "theory": "...", '
+        '"reason": "...", "question": "..."}, ...]}\n' + _PICK_RULES
     )
     return [{"role": "system", "content": persona}, {"role": "user", "content": user}]
 
 
-def build_assumption_messages(persona: str, concern: str, near: list[_Candidate]) -> list[dict]:
+def build_assumption_messages(
+    persona: str, concern: str, near: list[_Candidate], count: int
+) -> list[dict]:
     user = (
         "[지금의 고민]\n"
         f"{concern}\n\n"
         "[같은 사람이 다른 날 쓴, 가까운 주제의 문장들]\n"
         f"{_numbered(near)}\n\n"
-        "이 고민에서 겉으로 드러나지 않는, 틀릴 수도 있는 암묵적 가정을 하나 찾으세요. 고민이 "
-        "성립하려면 참이어야 하는데 이 사람이 검토하지 않은 것입니다. 그 가정이 흔들리는 근거를 "
-        "위 문장들에서 찾고, 없으면 0을 적고 보편적 이론이나 알려진 연구 결과를 근거로 삼으세요.\n\n"
-        "JSON 객체 하나만 출력합니다: " + _JSON_SHAPES["assumption"] + "\n"
+        f"이 고민에서 겉으로 드러나지 않는, 틀릴 수도 있는 암묵적 가정을 최대 {count}개 찾으세요. "
+        "고민이 성립하려면 참이어야 하는데 이 사람이 검토하지 않은 것입니다. 서로 다른 가정이어야 "
+        "합니다. 가정마다 그것이 흔들리는 근거를 위 문장들에서 찾고, 없으면 0을 적고 보편적 이론이나 "
+        "알려진 연구 결과를 근거로 삼으세요.\n\n"
+        'JSON 객체 하나만 출력합니다: {"answers": [{"assumption": "...", "index": 번호 또는 0, '
+        '"theory": "...", "reason": "...", "question": "..."}, ...]}\n'
         "- assumption: 찾은 암묵적 가정을 한 문장으로.\n" + _PICK_RULES
     )
     return [{"role": "system", "content": persona}, {"role": "user", "content": user}]
@@ -501,20 +543,80 @@ def parse_model_json(text: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def salvage_answers(text: str) -> list[dict]:
+    """When the whole answer is not valid JSON (cut off mid-string, a stray quote in one
+    value), keep every complete `{...}` object inside the "answers" array that parses on
+    its own. A 9B model breaks one answer in three more often than all of them.
+
+    Two scans: one that respects strings (braces inside a value don't count) and one
+    that ignores them (a broken quote in one object must not swallow the next). An
+    object counts if either scan finds a parseable one at that position."""
+    cleaned = _FENCE.sub("", text.strip())
+    key = cleaned.find('"answers"')
+    start = cleaned.find("[", key) if key >= 0 else -1
+    if start < 0:
+        return []
+    found: dict[int, dict] = {}
+    for track_strings in (True, False):
+        depth, in_str, escape, obj_start = 0, False, False, -1
+        for i in range(start + 1, len(cleaned)):
+            ch = cleaned[i]
+            if track_strings and in_str:
+                if escape:
+                    escape = False
+                elif ch == "\\":
+                    escape = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if track_strings and ch == '"':
+                in_str = True
+            elif ch == "{":
+                if depth == 0:
+                    obj_start = i
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0 and obj_start >= 0:
+                    try:
+                        item = json.loads(cleaned[obj_start : i + 1])
+                        if isinstance(item, dict):
+                            found.setdefault(obj_start, item)
+                    except ValueError:
+                        pass
+                    obj_start = -1
+                elif depth < 0:
+                    break
+            elif ch == "]" and depth == 0:
+                break
+    return [found[k] for k in sorted(found)]
+
+
 def _complete_json(
     chat: ChatModel, messages: list[dict], temperature: float
-) -> tuple[dict | None, str]:
-    """Ask once; if the answer is not JSON, ask once more with a reminder. Returns (data, raw)."""
+) -> tuple[list[dict] | None, str]:
+    """Ask once; if the answer is not JSON (and nothing can be salvaged), ask once more
+    with a reminder. Returns (the "answers" list, raw text)."""
     raw = chat.complete(messages, temperature=temperature)
-    data = parse_model_json(raw)
-    if data is not None:
-        return data, raw
+    answers = _answers_of(parse_model_json(raw)) or salvage_answers(raw) or None
+    if answers is not None:
+        return answers, raw
     retry = messages + [
         {"role": "assistant", "content": raw},
         {"role": "user", "content": "JSON 객체 하나만, 다른 글 없이 다시 출력해 주세요."},
     ]
     raw2 = chat.complete(retry, temperature=min(temperature, 0.3))
-    return parse_model_json(raw2), raw2
+    return _answers_of(parse_model_json(raw2)) or salvage_answers(raw2) or None, raw2
+
+
+def _answers_of(data: dict | None) -> list[dict] | None:
+    if data is None:
+        return None
+    answers = data.get("answers")
+    if isinstance(answers, list):
+        return [a for a in answers if isinstance(a, dict)]
+    # A single-answer object is accepted too.
+    return [data] if ("reason" in data or "question" in data) else None
 
 
 def _text(data: dict, key: str) -> str | None:
@@ -524,11 +626,10 @@ def _text(data: dict, key: str) -> str | None:
     return None
 
 
-def _index(data: dict, upper: int) -> int:
-    """1-based index into the offered list, 0 when the model chose none or answered badly."""
-    value = data.get("index", 0)
+def _int(data: dict, key: str, upper: int) -> int:
+    """1-based index into an offered list, 0 when the model chose none or answered badly."""
     try:
-        i = int(value)
+        i = int(data.get(key, 0))
     except (TypeError, ValueError):
         return 0
     return i if 1 <= i <= upper else 0
@@ -544,15 +645,18 @@ def find_connections(
     chat: ChatModel | None,
     *,
     direction: Direction = "link",
+    count: int | None = None,
     text: str | None = None,
     date: dt.date | None = None,
     seed: int | None = None,
     exclude_chunk_ids: list[int] | None = None,
 ) -> InsightResult:
-    """Answer one direction for the concern. Without `chat`, only the retrieval part runs:
-    the link still returns its evidence, the other two return the offered sentences."""
+    """Answer one direction for the concern with up to `count` answers. Without `chat`,
+    only the retrieval part runs: the link still returns its evidence, the other two
+    return the offered sentences."""
     if direction not in DIRECTIONS:
         raise ValueError(f"unknown direction: {direction}")
+    count = settings.connection_answers if count is None else max(1, count)
     inp = _resolve_input(session, settings, embedder, text=text, date=date)
     cands = _load_candidates(
         session,
@@ -578,85 +682,104 @@ def find_connections(
         input_sentence_count=len(inp.sentences),
         candidates=len(cands),
         seed=seed,
-        input_sentence=None,
-        evidence=None,
     )
 
     if direction == "link":
-        far, bridge, score = _choose_link(session, settings, embedder, pool, rng)
-        result.input_sentence = inp.sentences[far.input_idx]
-        result.evidence = Evidence(
-            "journal",
-            chunk=far.pick(score=score),
-            bridge=bridge.pick() if bridge else None,
-            score_to_input=far.score,
-        )
-        if chat is not None:
-            data, raw = _complete_json(
-                chat,
-                build_link_messages(
-                    persona, concern, result.evidence.chunk, result.evidence.bridge
-                ),
-                temperature,
+        links = _choose_links(session, settings, embedder, pool, rng, count)
+        for link in links:
+            result.answers.append(
+                Answer(
+                    input_sentence=inp.sentences[link.far.input_idx],
+                    evidence=Evidence(
+                        "journal",
+                        chunk=link.far.pick(score=link.score),
+                        bridge=link.bridge.pick() if link.bridge else None,
+                        score_to_input=link.far.score,
+                    ),
+                )
             )
-            _apply(result, data, raw)
+        if chat is not None and links:
+            data, raw = _complete_json(
+                chat, build_link_messages(persona, concern, links), temperature
+            )
+            if data is None:
+                result.raw = raw
+            else:
+                # Match by "pair" number, falling back to position.
+                for pos, item in enumerate(data):
+                    i = _int(item, "pair", len(links)) or (pos + 1 if pos < len(links) else 0)
+                    if i and result.answers[i - 1].reason is None:
+                        result.answers[i - 1].reason = _text(item, "reason")
+                        result.answers[i - 1].question = _text(item, "question")
     else:
         near = _near(pool, settings)
         result.near = [c.pick() for c in near]
-        if chat is not None:
+        if chat is not None and near:
             build = (
                 build_contradiction_messages
                 if direction == "contradiction"
                 else build_assumption_messages
             )
-            data, raw = _complete_json(chat, build(persona, concern, near), temperature)
-            _apply(result, data, raw)
-            if data is not None:
-                i = _index(data, len(near))
-                if i:
-                    chosen = near[i - 1]
-                    result.input_sentence = inp.sentences[chosen.input_idx]
-                    result.evidence = Evidence(
-                        "journal", chunk=chosen.pick(), score_to_input=chosen.score
-                    )
-                else:
-                    theory = _text(data, "theory")
-                    result.evidence = Evidence("general", theory=theory) if theory else None
-                if direction == "assumption":
-                    result.assumption = _text(data, "assumption")
+            data, raw = _complete_json(chat, build(persona, concern, near, count), temperature)
+            if data is None:
+                result.raw = raw
+            else:
+                used: set[int] = set()
+                for item in data:
+                    if len(result.answers) >= count:
+                        break
+                    answer = Answer(reason=_text(item, "reason"), question=_text(item, "question"))
+                    if direction == "assumption":
+                        answer.assumption = _text(item, "assumption")
+                    i = _int(item, "index", len(near))
+                    if i and i not in used:
+                        used.add(i)
+                        chosen = near[i - 1]
+                        answer.input_sentence = inp.sentences[chosen.input_idx]
+                        answer.evidence = Evidence(
+                            "journal", chunk=chosen.pick(), score_to_input=chosen.score
+                        )
+                    elif not i:
+                        theory = _text(item, "theory")
+                        answer.evidence = Evidence("general", theory=theory) if theory else None
+                    else:
+                        continue  # the same sentence twice: drop the duplicate
+                    if answer.evidence is None and answer.reason is None:
+                        continue
+                    result.answers.append(answer)
+                if not result.answers:
+                    result.raw = raw
 
-    ev = result.evidence
-    session.add(
-        InsightLog(
-            direction=direction,
-            input_kind=inp.kind,
-            input_entry_id=inp.entry.id if inp.entry else None,
-            evidence_kind=ev.kind if ev else None,
-            evidence_chunk_id=ev.chunk.chunk_id if ev and ev.chunk else None,
-            bridge_chunk_id=ev.bridge.chunk_id if ev and ev.bridge else None,
-            score=ev.score_to_input if ev else None,
-            seed=seed,
-            generated=chat is not None,
-            parsed=result.reason is not None,
-        )
-    )
-    session.commit()
+    _log(session, result, inp, chat is not None)
     return result
 
 
-def _apply(result: InsightResult, data: dict | None, raw: str) -> None:
-    if data is None:
-        result.raw = raw
-        return
-    result.reason = _text(data, "reason")
-    result.question = _text(data, "question")
-    if result.reason is None and result.question is None:
-        result.raw = raw
+def _log(session: Session, result: InsightResult, inp: _Input, generated: bool) -> None:
+    """One insight_log row per answer (ids and scores only); one empty row when none."""
+    rows = result.answers or [Answer()]
+    for a in rows:
+        ev = a.evidence
+        session.add(
+            InsightLog(
+                direction=result.direction,
+                input_kind=inp.kind,
+                input_entry_id=inp.entry.id if inp.entry else None,
+                evidence_kind=ev.kind if ev else None,
+                evidence_chunk_id=ev.chunk.chunk_id if ev and ev.chunk else None,
+                bridge_chunk_id=ev.bridge.chunk_id if ev and ev.bridge else None,
+                score=ev.score_to_input if ev else None,
+                seed=result.seed,
+                generated=generated,
+                parsed=a.reason is not None,
+            )
+        )
+    session.commit()
 
 
 __all__ = [
     "CONNECTION_SOURCES",
     "DIRECTIONS",
+    "Answer",
     "Direction",
     "Evidence",
     "InsightResult",
@@ -664,5 +787,6 @@ __all__ = [
     "Pick",
     "find_connections",
     "parse_model_json",
+    "salvage_answers",
     "split_sentences",
 ]

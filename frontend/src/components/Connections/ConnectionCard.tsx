@@ -2,7 +2,7 @@
 
 import { ErrorNotice } from "@/components/ErrorNotice/ErrorNotice";
 import type { RequestState } from "@/hooks/useRequest";
-import type { ConnectionResponse, InsightDirection } from "@/lib/api/types";
+import type { ConnectionAnswer, ConnectionResponse, InsightDirection } from "@/lib/api/types";
 import { formatScore } from "@/lib/format";
 import styles from "./Connections.module.css";
 
@@ -37,7 +37,6 @@ export function ConnectionCard({ direction, state, elapsed, onReroll }: Connecti
   const label = DIRECTION_LABEL[direction];
   const loading = state.status === "loading";
   const result = state.data;
-  const ev = result?.evidence ?? null;
 
   return (
     <article
@@ -58,54 +57,28 @@ export function ConnectionCard({ direction, state, elapsed, onReroll }: Connecti
         )}
       </header>
 
-      {loading && <p className={styles.loading}>{result ? "다시 고르는 중" : "찾는 중"}… {elapsed}초</p>}
+      {loading && (
+        <p className={styles.loading}>
+          {result ? "다시 고르는 중" : "찾는 중"}… {elapsed}초
+        </p>
+      )}
 
       {state.status === "error" && <ErrorNotice error={state.error} />}
 
       {result && (
         <>
-          {ev?.kind === "journal" && ev.chunk && (
-            <dl className={styles.pair}>
-              {result.input_sentence && (
-                <div>
-                  <dt>고민</dt>
-                  <dd>{result.input_sentence}</dd>
-                </div>
-              )}
-              {ev.bridge && (
-                <div className={styles.bridgeRow}>
-                  <dt>다리 · {ev.bridge.date ?? "날짜 없음"}</dt>
-                  <dd>{ev.bridge.text}</dd>
-                </div>
-              )}
-              <div>
-                <dt>{ev.chunk.date ?? "날짜 없음"}</dt>
-                <dd>{ev.chunk.text}</dd>
-              </div>
-            </dl>
+          {result.answers.length === 0 && !result.raw && (
+            <p className={styles.none}>근거가 될 문장을 고르지 못했습니다.</p>
           )}
 
-          {ev?.kind === "general" && (
-            <p className={styles.theory}>
-              <span className={styles.theoryLabel}>일반 지식 · 확인 필요</span>{" "}
-              {ev.theory}
-            </p>
-          )}
-
-          {!ev && !result.raw && <p className={styles.none}>근거가 될 문장을 고르지 못했습니다.</p>}
-
-          {result.assumption && (
-            <p className={styles.assumption}>
-              <span className={styles.assumptionLabel}>숨은 가정</span>{" "}
-              {result.assumption}
-            </p>
-          )}
-
-          {(result.reason || result.question) && (
-            <blockquote className={styles.generated}>
-              {result.reason && <p className={styles.reason}>{result.reason}</p>}
-              {result.question && <p className={styles.question}>{result.question}</p>}
-            </blockquote>
+          {result.answers.length > 0 && (
+            <ol className={styles.answers}>
+              {result.answers.map((a, i) => (
+                <li key={i} className={styles.answer}>
+                  <AnswerBlock answer={a} />
+                </li>
+              ))}
+            </ol>
           )}
 
           {result.raw && (
@@ -114,18 +87,66 @@ export function ConnectionCard({ direction, state, elapsed, onReroll }: Connecti
               <p className={styles.raw}>{result.raw}</p>
             </details>
           )}
-
-          <footer className={styles.facts}>
-            {ev?.kind === "journal" && ev.chunk
-              ? ev.bridge
-                ? `고민과 ${formatScore(ev.score_to_input ?? NaN)} · 다리와 ${formatScore(ev.chunk.score)} · ${topPercent(ev.chunk.percentile)}`
-                : `고민과 ${formatScore(ev.chunk.score)} · ${topPercent(ev.chunk.percentile)}`
-              : result.near.length
-                ? `가까운 문장 ${result.near.length}개를 보여 줬지만 고르지 않음`
-                : ""}
-          </footer>
         </>
       )}
     </article>
+  );
+}
+
+function AnswerBlock({ answer }: { answer: ConnectionAnswer }) {
+  const ev = answer.evidence;
+  const facts =
+    ev?.kind === "journal" && ev.chunk
+      ? ev.bridge
+        ? `고민과 ${formatScore(ev.score_to_input ?? NaN)} · 다리와 ${formatScore(ev.chunk.score)} · ${topPercent(ev.chunk.percentile)}`
+        : `고민과 ${formatScore(ev.chunk.score)} · ${topPercent(ev.chunk.percentile)}`
+      : "";
+
+  return (
+    <>
+      {ev?.kind === "journal" && ev.chunk && (
+        <dl className={styles.pair}>
+          {answer.input_sentence && (
+            <div>
+              <dt>고민</dt>
+              <dd>{answer.input_sentence}</dd>
+            </div>
+          )}
+          {ev.bridge && (
+            <div className={styles.bridgeRow}>
+              <dt>다리 · {ev.bridge.date ?? "날짜 없음"}</dt>
+              <dd>{ev.bridge.text}</dd>
+            </div>
+          )}
+          <div>
+            <dt>{ev.chunk.date ?? "날짜 없음"}</dt>
+            <dd>{ev.chunk.text}</dd>
+          </div>
+        </dl>
+      )}
+
+      {ev?.kind === "general" && (
+        <p className={styles.theory}>
+          <span className={styles.theoryLabel}>일반 지식 · 확인 필요</span> {ev.theory}
+        </p>
+      )}
+
+      {!ev && <p className={styles.none}>근거 없이 답했습니다.</p>}
+
+      {answer.assumption && (
+        <p className={styles.assumption}>
+          <span className={styles.assumptionLabel}>숨은 가정</span> {answer.assumption}
+        </p>
+      )}
+
+      {(answer.reason || answer.question) && (
+        <blockquote className={styles.generated}>
+          {answer.reason && <p className={styles.reason}>{answer.reason}</p>}
+          {answer.question && <p className={styles.question}>{answer.question}</p>}
+        </blockquote>
+      )}
+
+      {facts && <p className={styles.facts}>{facts}</p>}
+    </>
   );
 }

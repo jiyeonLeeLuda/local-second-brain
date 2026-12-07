@@ -69,6 +69,8 @@ export interface ConnectionRequest {
   seed?: number;
   /** 이미 보여준 문장. 다시 고르기에서 제외 */
   exclude_chunk_ids?: number[];
+  /** 방향당 답 개수 (1~5). 비우면 서버 기본값 3 */
+  count?: number;
   /** false면 문장만 고르고 LLM 생성은 건너뛴다 */
   generate?: boolean;
 }
@@ -95,6 +97,15 @@ export interface ConnectionEvidence {
   theory: string | null;
 }
 
+export interface ConnectionAnswer {
+  /** 근거와 맞닿은 고민 문장. 일반 지식 근거면 null */
+  input_sentence: string | null;
+  evidence: ConnectionEvidence | null;
+  assumption: string | null;
+  reason: string | null;
+  question: string | null;
+}
+
 export interface ConnectionResponse {
   direction: InsightDirection;
   input: {
@@ -105,14 +116,10 @@ export interface ConnectionResponse {
   };
   candidates: number;
   seed: number;
-  /** 근거와 맞닿은 고민 문장. 일반 지식 근거면 null */
-  input_sentence: string | null;
-  evidence: ConnectionEvidence | null;
+  /** 방향당 여러 답. 기본 3개 */
+  answers: ConnectionAnswer[];
   /** 모순·가정에서 모델에 보여 준 가까운 문장들 */
   near: ConnectionPick[];
-  assumption: string | null;
-  reason: string | null;
-  question: string | null;
   /** 모델 답을 JSON으로 읽지 못했을 때의 원문 */
   raw: string | null;
   shown_chunk_ids: number[];

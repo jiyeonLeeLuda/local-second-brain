@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     llm_model: str = "Qwen3.5-9B-GGUF"
     llm_timeout_s: float = 120.0
     llm_disable_thinking: bool = True
+    # Three JSON answers run past typical server defaults (a run was cut mid-string on 2026-12-07).
+    llm_max_tokens: int = 3000
 
     # Embeddings. "openai" calls EMBED_BASE_URL/embeddings; "hash" is an offline,
     # deterministic lexical embedder used for tests and for running without a model server.
@@ -71,7 +73,8 @@ class Settings(BaseSettings):
     connection_hub_penalty: float = 0.02  # score penalty per previous exposure
     connection_max_input_sentences: int = 40
     connection_temperature: float = 0.8
-    connection_near_k: int = 8  # nearest sentences offered for 모순 / 가정
+    connection_answers: int = 3  # answers per direction (user's decision 2026-12-07)
+    connection_near_k: int = 10  # nearest sentences offered for 모순 / 가정
     connection_near_per_entry: int = 2  # at most this many of them from one day
     connection_concern_max_chars: int = 2000  # the concern text given to the model
 

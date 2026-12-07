@@ -29,6 +29,7 @@ class OpenAIChat:
     def __init__(self, settings: Settings, client: httpx.Client | None = None):
         self.model_name = settings.llm_model
         self.disable_thinking = settings.llm_disable_thinking
+        self.max_tokens = settings.llm_max_tokens
         self._client = client or httpx.Client(
             base_url=settings.llm_base_url.rstrip("/") + "/",
             headers={"Authorization": f"Bearer {settings.llm_api_key}"},
@@ -36,7 +37,12 @@ class OpenAIChat:
         )
 
     def complete(self, messages: list[dict], temperature: float = 0.2) -> str:
-        body: dict = {"model": self.model_name, "messages": messages, "temperature": temperature}
+        body: dict = {
+            "model": self.model_name,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": self.max_tokens,
+        }
         if self.disable_thinking:
             # Honored by llama.cpp-based servers (Lemonade, llama-server) with --jinja.
             # Qwen3.5 ignores the "/no_think" text switch, so this is the reliable way:

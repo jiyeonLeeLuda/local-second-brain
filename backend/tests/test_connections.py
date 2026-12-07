@@ -1,5 +1,5 @@
-"""Mode 1 "오늘의 연결" (three directions) on a tiny synthetic journal with the offline
-hash embedder and a scripted chat model."""
+"""Mode 1 "오늘의 연결" (three directions, several answers each) on a tiny synthetic
+journal with the offline hash embedder and a scripted chat model."""
 
 import datetime as dt
 import json
@@ -9,7 +9,13 @@ from fastapi.testclient import TestClient
 
 from app.api import create_app, get_chat, get_embedder
 from app.config import get_settings
-from app.connections import NoJournalError, find_connections, parse_model_json, split_sentences
+from app.connections import (
+    NoJournalError,
+    find_connections,
+    parse_model_json,
+    salvage_answers,
+    split_sentences,
+)
 from app.db import session_dep
 from app.ingest.chunking import chunk_by_sentence
 from app.ingest.pipeline import ingest_source
@@ -35,14 +41,42 @@ DAYS = {
     ),
 }
 
-LINK_ANSWER = {"reason": "연결 이유", "question": "연결 질문?"}
-CONTRA_ANSWER = {"index": 1, "theory": "", "reason": "모순 이유", "question": "모순 질문?"}
-ASSUME_ANSWER = {
-    "assumption": "숨은 가정",
-    "index": 0,
-    "theory": "인지 부조화 이론",
-    "reason": "가정 이유",
-    "question": "가정 질문?",
+
+def link_answers(n: int) -> dict:
+    return {
+        "answers": [
+            {"pair": i, "reason": f"연결 이유 {i}", "question": f"연결 질문 {i}?"}
+            for i in range(1, n + 1)
+        ]
+    }
+
+
+CONTRA_ANSWERS = {
+    "answers": [
+        {"index": 1, "theory": "", "reason": "모순 이유 1", "question": "모순 질문 1?"},
+        {"index": 1, "theory": "", "reason": "중복", "question": "중복?"},  # same sentence: dropped
+        {"index": 3, "theory": "", "reason": "모순 이유 2", "question": "모순 질문 2?"},
+        {"index": 0, "theory": "손실 회피", "reason": "모순 이유 3", "question": "모순 질문 3?"},
+        {"index": 2, "theory": "", "reason": "넘침", "question": "넘침?"},  # beyond count
+    ]
+}
+ASSUME_ANSWERS = {
+    "answers": [
+        {
+            "assumption": "가정 A",
+            "index": 0,
+            "theory": "인지 부조화 이론",
+            "reason": "가정 이유 1",
+            "question": "가정 질문 1?",
+        },
+        {
+            "assumption": "가정 B",
+            "index": 2,
+            "theory": "",
+            "reason": "가정 이유 2",
+            "question": "가정 질문 2?",
+        },
+    ]
 }
 
 
@@ -62,10 +96,11 @@ class ScriptedChat:
             return self.answers.pop(0)
         user = messages[-1]["content"]
         if "모순이라 해석" in user:
-            return json.dumps(CONTRA_ANSWER, ensure_ascii=False)
+            return json.dumps(CONTRA_ANSWERS, ensure_ascii=False)
         if "암묵적 가정" in user:
-            return "```json\n" + json.dumps(ASSUME_ANSWER, ensure_ascii=False) + "\n```"
-        return json.dumps(LINK_ANSWER, ensure_ascii=False)
+            return "```json\n" + json.dumps(ASSUME_ANSWERS, ensure_ascii=False) + "\n```"
+        pairs = user.count("[쌍 ")
+        return json.dumps(link_answers(pairs), ensure_ascii=False)
 
 
 @pytest.fixture
@@ -106,26 +141,56 @@ def test_parse_model_json_tolerates_fences_and_prose():
     assert parse_model_json("[1, 2]") is None
 
 
-def test_link_uses_latest_entry_and_other_days(journal, session, settings, embedder):
+def test_salvage_keeps_complete_answers_from_broken_output():
+    cut = (
+        '{"answers": [{"index": 1, "reason": "a", "question": "q1?"}, '
+        '{"index": 2, "reason": "b \\"quoted\\"", "question": "q2?"}, '
+        '{"index": 3, "reason": "cut off mid'
+    )
+    assert [a["index"] for a in salvage_answers(cut)] == [1, 2]
+    stray = (
+        '{"answers": [{"index": 1, "question": \'bad quote\' "}, '
+        '{"index": 2, "reason": "ok", "question": "q?"}]}'
+    )
+    assert [a["index"] for a in salvage_answers(stray)] == [2]
+    assert salvage_answers("no json here") == []
+
+
+def test_truncated_output_still_yields_the_complete_answers(journal, session, settings, embedder):
+    cut = (
+        '{"answers": [{"index": 1, "theory": "", "reason": "모순 이유 1", "question": "모순 질문 1?"}, '
+        '{"index": 2, "theory": "", "reason": "잘린'
+    )
+    chat = ScriptedChat([cut])
+    r = find_connections(session, settings, embedder, chat, direction="contradiction", seed=2)
+    assert len(chat.calls) == 1  # salvaged, so no retry
+    assert len(r.answers) == 1 and r.answers[0].reason == "모순 이유 1" and r.raw is None
+
+
+def test_link_gives_three_distinct_far_sentences(journal, session, settings, embedder):
     r = find_connections(session, settings, embedder, None, direction="link", seed=1)
     assert r.direction == "link"
     assert r.input_kind == "journal" and r.input_date == dt.date(2026, 11, 13)
     assert r.input_sentence_count == 4
     assert r.candidates == 11  # 15 sentences minus the input day's 4
-    ev = r.evidence
-    assert ev is not None and ev.kind == "journal" and ev.chunk is not None
-    assert ev.chunk.date != r.input_date
-    assert r.input_sentence in DAYS["2026-11-13"]
-    if ev.bridge:
-        assert ev.bridge.date != ev.chunk.date
-        assert ev.chunk.percentile <= settings.connection_far_max_percentile
-    assert r.reason is None and r.question is None  # no chat given
-    log = session.query(InsightLog).one()
-    assert log.direction == "link" and log.evidence_chunk_id == ev.chunk.chunk_id
-    assert log.generated is False and log.parsed is False
+    assert len(r.answers) == settings.connection_answers == 3
+    chunk_ids = [a.evidence.chunk.chunk_id for a in r.answers]
+    assert len(set(chunk_ids)) == 3
+    for a in r.answers:
+        ev = a.evidence
+        assert ev.kind == "journal" and ev.chunk.date != r.input_date
+        assert a.input_sentence in DAYS["2026-11-13"]
+        if ev.bridge:
+            assert ev.bridge.date != ev.chunk.date
+            assert ev.chunk.percentile <= settings.connection_far_max_percentile
+        assert a.reason is None and a.question is None  # no chat given
+    assert set(r.shown_chunk_ids()) >= set(chunk_ids)
+    logs = session.query(InsightLog).all()
+    assert len(logs) == 3 and {log.evidence_chunk_id for log in logs} == set(chunk_ids)
+    assert all(log.direction == "link" and not log.generated and not log.parsed for log in logs)
 
 
-def test_link_generation_mentions_evidence(journal, session, settings, embedder):
+def test_link_generation_matches_answers_to_pairs(journal, session, settings, embedder):
     chat = ScriptedChat()
     r = find_connections(
         session,
@@ -137,53 +202,66 @@ def test_link_generation_mentions_evidence(journal, session, settings, embedder)
         seed=3,
     )
     assert r.input_kind == "text" and r.input_date is None
-    assert r.reason == "연결 이유" and r.question == "연결 질문?" and r.raw is None
-    (msgs,) = chat.calls
+    assert [a.reason for a in r.answers] == ["연결 이유 1", "연결 이유 2", "연결 이유 3"]
+    assert r.answers[2].question == "연결 질문 3?" and r.raw is None
+    (msgs,) = chat.calls  # one call for all three answers
     assert msgs[0]["role"] == "system" and "심리상담가" in msgs[0]["content"]
-    assert r.evidence.chunk.text in msgs[1]["content"]
-    if r.evidence.bridge:
-        assert r.evidence.bridge.text in msgs[1]["content"]
+    for a in r.answers:
+        assert a.evidence.chunk.text in msgs[1]["content"]
+        if a.evidence.bridge:
+            assert a.evidence.bridge.text in msgs[1]["content"]
     assert "그림을 그리고 싶은" in msgs[1]["content"]
+    assert session.query(InsightLog).filter_by(parsed=True).count() == 3
 
 
-def test_contradiction_picks_from_offered_sentences(journal, session, settings, embedder):
+def test_count_overrides_the_default(journal, session, settings, embedder):
+    r = find_connections(session, settings, embedder, None, direction="link", count=1, seed=1)
+    assert len(r.answers) == 1
+
+
+def test_contradiction_picks_distinct_offered_sentences(journal, session, settings, embedder):
     chat = ScriptedChat()
     r = find_connections(session, settings, embedder, chat, direction="contradiction", seed=2)
     assert r.near and len(r.near) <= settings.connection_near_k
-    # at most connection_near_per_entry sentences from one day
     per_day: dict = {}
     for p in r.near:
         per_day[p.date] = per_day.get(p.date, 0) + 1
     assert max(per_day.values()) <= settings.connection_near_per_entry
-    # the nearest sentences should share words with the input day (lexical hash embedder)
     assert r.near[0].date != r.input_date
-    # scripted answer chose index 1 -> the first offered sentence is the evidence
-    assert r.evidence.kind == "journal" and r.evidence.chunk.chunk_id == r.near[0].chunk_id
-    assert r.input_sentence in DAYS["2026-11-13"]
-    assert r.reason == "모순 이유" and r.question == "모순 질문?"
+    # scripted: index 1, duplicate 1 (dropped), index 3, theory, then one beyond count
+    assert len(r.answers) == 3
+    a1, a2, a3 = r.answers
+    assert a1.evidence.chunk.chunk_id == r.near[0].chunk_id and a1.reason == "모순 이유 1"
+    assert a2.evidence.chunk.chunk_id == r.near[2].chunk_id and a2.reason == "모순 이유 2"
+    assert a3.evidence.kind == "general" and a3.evidence.theory == "손실 회피"
+    assert a1.input_sentence in DAYS["2026-11-13"] and a3.input_sentence is None
     user = chat.calls[0][1]["content"]
-    assert "1. [" in user and r.near[0].text in user
-    log = session.query(InsightLog).one()
-    assert log.direction == "contradiction" and log.evidence_kind == "journal" and log.parsed
+    assert "1. [" in user and r.near[0].text in user and "최대 3개" in user
+    logs = session.query(InsightLog).all()
+    assert len(logs) == 3 and [log.evidence_kind for log in logs] == [
+        "journal",
+        "journal",
+        "general",
+    ]
 
 
-def test_assumption_falls_back_to_general_theory(journal, session, settings, embedder):
+def test_assumption_answers_carry_the_assumption(journal, session, settings, embedder):
     chat = ScriptedChat()
     r = find_connections(session, settings, embedder, chat, direction="assumption", seed=2)
-    assert r.assumption == "숨은 가정"
-    assert r.evidence.kind == "general" and r.evidence.theory == "인지 부조화 이론"
-    assert r.evidence.chunk is None and r.input_sentence is None
-    assert r.shown_chunk_ids() == []
-    log = session.query(InsightLog).one()
-    assert log.evidence_kind == "general" and log.evidence_chunk_id is None
+    assert [a.assumption for a in r.answers] == ["가정 A", "가정 B"]
+    assert r.answers[0].evidence.kind == "general"
+    assert r.answers[1].evidence.kind == "journal"
+    assert r.answers[1].evidence.chunk.chunk_id == r.near[1].chunk_id
+    assert r.shown_chunk_ids() == [r.near[1].chunk_id]
 
 
-def test_bad_index_or_missing_theory_gives_no_evidence(journal, session, settings, embedder):
-    bad = json.dumps({"index": 99, "theory": "", "reason": "r", "question": "q?"})
+def test_bad_index_without_theory_or_reason_is_dropped(journal, session, settings, embedder):
+    bad = json.dumps({"answers": [{"index": 99, "theory": "", "reason": "", "question": "q?"}]})
     r = find_connections(
         session, settings, embedder, ScriptedChat([bad]), direction="contradiction", seed=2
     )
-    assert r.evidence is None and r.reason == "r"
+    assert r.answers == [] and r.raw == bad
+    assert session.query(InsightLog).one().parsed is False
 
 
 def test_unparseable_answer_is_retried_then_kept_raw(journal, session, settings, embedder):
@@ -191,9 +269,8 @@ def test_unparseable_answer_is_retried_then_kept_raw(journal, session, settings,
     r = find_connections(session, settings, embedder, chat, direction="link", seed=1)
     assert len(chat.calls) == 2
     assert chat.calls[1][-1]["content"].startswith("JSON 객체 하나만")
-    assert r.raw == "여전히 산문입니다." and r.reason is None
-    assert r.evidence is not None  # the link's evidence does not depend on the model
-    assert session.query(InsightLog).one().parsed is False
+    assert r.raw == "여전히 산문입니다."
+    assert len(r.answers) == 3 and all(a.reason is None for a in r.answers)  # evidence stays
 
 
 def test_exclude_and_seed_reroll(journal, session, settings, embedder):
@@ -216,7 +293,8 @@ def test_hub_penalty_pushes_shown_sentences_down(journal, session, settings, emb
     chat = ScriptedChat()
     first = find_connections(session, settings, embedder, chat, direction="contradiction", seed=1)
     second = find_connections(session, settings, embedder, chat, direction="contradiction", seed=1)
-    assert second.near[0].chunk_id != first.near[0].chunk_id
+    shown = {a.evidence.chunk.chunk_id for a in first.answers if a.evidence.chunk}
+    assert shown and second.near[0].chunk_id not in shown
 
 
 def test_missing_date_raises(journal, session, settings, embedder):
@@ -245,23 +323,29 @@ def test_api_connections_contract(journal, session, settings, embedder):
         "file_path": "journal/2026-11-13.md",
         "sentences": 4,
     }
-    ev = body["evidence"]
+    assert len(body["answers"]) == 3
+    first = body["answers"][0]
+    ev = first["evidence"]
     assert ev["kind"] == "journal"
     for key in ("chunk_id", "date", "file_path", "text", "score", "percentile"):
         assert key in ev["chunk"]
     assert ev["bridge"] is None or "text" in ev["bridge"]
-    assert body["reason"] == "연결 이유" and body["question"] == "연결 질문?"
+    assert first["reason"] == "연결 이유 1" and first["question"] == "연결 질문 1?"
     assert set(body["shown_chunk_ids"]) >= {ev["chunk"]["chunk_id"]}
 
     body = client.post("/api/connections", json={"seed": 1, "direction": "assumption"}).json()
-    assert body["assumption"] == "숨은 가정" and body["evidence"]["kind"] == "general"
-    assert body["evidence"]["theory"] and body["near"]
+    assert body["answers"][0]["assumption"] == "가정 A"
+    assert body["answers"][0]["evidence"]["kind"] == "general" and body["near"]
+
+    body = client.post("/api/connections", json={"seed": 1, "direction": "link", "count": 2}).json()
+    assert len(body["answers"]) == 2
 
     facts = client.post(
         "/api/connections", json={"seed": 1, "direction": "contradiction", "generate": False}
     ).json()
-    assert facts["evidence"] is None and facts["reason"] is None and facts["near"]
+    assert facts["answers"] == [] and facts["near"]
 
     assert client.post("/api/connections", json={"direction": "nope"}).status_code == 422
+    assert client.post("/api/connections", json={"count": 9}).status_code == 422
     resp = client.post("/api/connections", json={"date": "2020-01-01"})
     assert resp.status_code == 404

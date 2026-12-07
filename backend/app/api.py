@@ -55,6 +55,7 @@ class ConnectionRequest(BaseModel):
     """POST body on purpose: the text must never appear in a URL or an access log."""
 
     direction: Direction = "link"  # one of DIRECTIONS; the UI asks for all three
+    count: int | None = Field(default=None, ge=1, le=5)  # answers per direction
     text: str | None = Field(default=None, max_length=5000)
     date: dt.date | None = None  # journal entry to use when `text` is empty; default latest
     seed: int | None = Field(default=None, ge=0, lt=1 << 31)
@@ -159,6 +160,7 @@ def create_app() -> FastAPI:
                 embedder,
                 chat if body.generate else None,
                 direction=body.direction,
+                count=body.count,
                 text=body.text,
                 date=body.date,
                 seed=body.seed,

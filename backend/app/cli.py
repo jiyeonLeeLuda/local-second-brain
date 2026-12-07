@@ -75,6 +75,7 @@ def cmd_connect(args: argparse.Namespace) -> int:
                     make_embedder(settings),
                     chat,
                     direction=direction,
+                    count=args.count,
                     text=args.text,
                     date=args.date,
                     seed=args.seed,
@@ -87,30 +88,32 @@ def cmd_connect(args: argparse.Namespace) -> int:
                 print(
                     f"입력: {src} ({r.input_sentence_count}문장)  후보 {r.candidates}개  seed={r.seed}\n"
                 )
-            print(f"[{labels[direction]}]")
-            ev = r.evidence
-            if ev is None:
-                print("  근거: 없음")
-            elif ev.kind == "journal" and ev.chunk:
-                if r.input_sentence:
-                    print("  고민 문장:", r.input_sentence)
-                if ev.bridge:
-                    print(f"  다리({ev.bridge.date}):", ev.bridge.text)
-                top = max(1, round((1 - ev.chunk.percentile) * 100))
-                print(
-                    f"  과거({ev.chunk.date}, 고민과 {ev.score_to_input:.3f}, 상위 {top}%):",
-                    ev.chunk.text,
-                )
-            else:
-                print("  일반 지식(확인 필요):", ev.theory)
-            if r.near and not ev:
+            print(f"[{labels[direction]}] 답 {len(r.answers)}개")
+            for i, a in enumerate(r.answers, 1):
+                ev = a.evidence
+                print(f" {i}.")
+                if ev is None:
+                    print("    근거: 없음")
+                elif ev.kind == "journal" and ev.chunk:
+                    if a.input_sentence:
+                        print("    고민 문장:", a.input_sentence)
+                    if ev.bridge:
+                        print(f"    다리({ev.bridge.date}):", ev.bridge.text)
+                    top = max(1, round((1 - ev.chunk.percentile) * 100))
+                    print(
+                        f"    과거({ev.chunk.date}, 고민과 {ev.score_to_input:.3f}, 상위 {top}%):",
+                        ev.chunk.text,
+                    )
+                else:
+                    print("    일반 지식(확인 필요):", ev.theory)
+                if a.assumption:
+                    print("    가정:", a.assumption)
+                if a.reason:
+                    print("    이유:", a.reason)
+                if a.question:
+                    print("    질문:", a.question)
+            if r.near and not r.answers:
                 print("  모델에 보여 준 문장:", ", ".join(str(p.chunk_id) for p in r.near))
-            if r.assumption:
-                print("  가정:", r.assumption)
-            if r.reason:
-                print("  이유:", r.reason)
-            if r.question:
-                print("  질문:", r.question)
             if r.raw:
                 print("  (JSON 해석 실패, 원문)", r.raw)
             print()
@@ -235,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--text", help="use this text instead of a journal entry")
     p.add_argument("--date", type=dt.date.fromisoformat, help="journal date (default: latest)")
     p.add_argument("--seed", type=int)
+    p.add_argument("--count", type=int, help="answers per direction (default: settings)")
     p.add_argument("--no-generate", action="store_true", help="pick sentences only, no LLM")
     p.add_argument("--direction", nargs="+", choices=DIRECTIONS, help="default: all three in order")
     p.set_defaults(func=cmd_connect)

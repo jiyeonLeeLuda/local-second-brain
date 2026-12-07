@@ -202,6 +202,43 @@
   }
 }
 
+.answers {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: answer;
+}
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.answer:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.answer::before {
+  counter-increment: answer;
+  content: counter(answer);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+
 .pair {
   display: flex;
   flex-direction: column;
@@ -315,14 +352,11 @@
 }
 
 .facts {
+  margin: 0;
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
-}
-
-.facts:empty {
-  display: none;
 }
 
 @media (max-width: 480px) {
