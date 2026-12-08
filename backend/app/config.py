@@ -74,7 +74,8 @@ class Settings(BaseSettings):
     connection_hub_penalty: float = 0.02  # score penalty per previous exposure
     connection_max_input_sentences: int = 40
     connection_temperature: float = 0.8
-    connection_answers: int = 3  # answers per direction (user's decision 2026-12-07)
+    # answers per request; the UI asks for one and adds more with 더 뽑기 (user's decision 2026-12-08)
+    connection_answers: int = 1
     connection_near_k: int = 10  # nearest sentences offered for 모순 / 가정
     connection_near_per_entry: int = 2  # at most this many of them from one day
     connection_concern_max_chars: int = 2000  # the concern text given to the model

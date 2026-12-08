@@ -125,10 +125,6 @@
   transition: opacity 150ms ease;
 }
 
-.card[data-stale] {
-  opacity: 0.5;
-}
-
 .cardHeader {
   display: flex;
   flex-wrap: wrap;
@@ -160,20 +156,6 @@
   color: var(--text-faint);
   font-size: 0.75rem;
   line-height: 1.4;
-}
-
-.reroll {
-  margin-left: auto;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-}
-
-.reroll:hover {
-  color: var(--text);
 }
 
 .loading {
@@ -239,38 +221,6 @@
   text-align: center;
 }
 
-.pair {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-}
-
-.pair > div {
-  display: grid;
-  grid-template-columns: 6.5em 1fr;
-  gap: 10px;
-  align-items: baseline;
-}
-
-.pair dt {
-  color: var(--text-faint);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.pair dd {
-  margin: 0;
-  font-size: 0.9375rem;
-  line-height: 1.7;
-}
-
-.bridgeRow dd {
-  color: var(--text-muted);
-  font-size: 0.875rem;
-}
-
-.theory,
 .assumption,
 .none {
   margin: 0;
@@ -304,38 +254,6 @@
   color: var(--text-muted);
 }
 
-.generated {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 2px 0 0;
-  padding: 14px 16px;
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface));
-  line-height: 1.9;
-}
-
-.card[data-kind="contradiction"] .generated {
-  border-left-color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 8%, var(--surface));
-}
-
-.card[data-kind="assumption"] .generated {
-  border-left-color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 8%, var(--surface));
-}
-
-.reason,
-.question {
-  margin: 0;
-  white-space: pre-wrap;
-}
-
-.question {
-  font-weight: 600;
-}
-
 .rawBox {
   color: var(--text-muted);
   font-size: 0.8125rem;
@@ -359,9 +277,81 @@
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 480px) {
-  .pair > div {
-    grid-template-columns: 1fr;
-    gap: 2px;
-  }
+
+/* --- 2026-12-08: 질문 먼저, 배경, 각주 근거, 더 뽑기 --- */
+.question {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.background {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+  line-height: 1.8;
+}
+
+.background p {
+  margin: 0;
+}
+
+.noteMark {
+  margin-left: 3px;
+  color: var(--accent);
+  font-size: 0.65rem;
+  font-weight: 600;
+}
+
+.footnote {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--border-strong);
+  background: var(--surface-muted);
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.footnote p {
+  margin: 0;
+}
+
+.noteDate {
+  margin-right: 4px;
+  color: var(--text-faint);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.noteSub {
+  color: var(--text-muted);
+}
+
+.more {
+  align-self: flex-start;
+  padding: 5px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.more:hover {
+  color: var(--text);
+  border-style: solid;
+}
+
+.reason {
+  white-space: pre-wrap;
+}
+
+.answer:only-child::before {
+  display: none;
 }

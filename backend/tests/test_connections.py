@@ -106,6 +106,9 @@ class ScriptedChat:
 
 @pytest.fixture
 def journal(session, settings, embedder, notes_dir):
+    # These tests exercise several answers per call; the app default is 1 (더 뽑기 adds more).
+    assert settings.connection_answers == 1
+    settings.connection_answers = 3
     for date, body in DAYS.items():
         write_note(notes_dir / "journal", f"{date}.md", body, date=date)
     report = ingest_source(session, settings, "journal", embedder)
