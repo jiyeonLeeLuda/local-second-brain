@@ -46,6 +46,7 @@ from app.config import Settings
 from app.llm.chat import ChatModel
 from app.llm.embeddings import Embedder
 from app.models import Chunk, ConnectionLog, Entry, InsightLog
+from app.patterns import PATTERN_RULE, Pattern, find_patterns, patterns_block
 
 # Which sources feed this mode is fixed in server code (plan §12).
 CONNECTION_SOURCES: tuple[str, ...] = ("journal",)
@@ -111,6 +112,8 @@ class Answer:
     assumption: str | None = None
     reason: str | None = None
     question: str | None = None
+    # A recurring thought the answer leans on (counted by code, see app/patterns.py).
+    pattern: Pattern | None = None
 
     def chunk_ids(self) -> list[int]:
         if self.evidence is None:
@@ -124,6 +127,7 @@ class Answer:
             "assumption": self.assumption,
             "reason": self.reason,
             "question": self.question,
+            "pattern": self.pattern.as_dict() if self.pattern else None,
         }
 
 
@@ -139,6 +143,8 @@ class InsightResult:
     answers: list[Answer] = field(default_factory=list)
     # The sentences offered to the model (contradiction / assumption), for inspection.
     near: list[Pick] = field(default_factory=list)
+    # Recurring thoughts offered to the model as a tool (all directions).
+    patterns: list[Pattern] = field(default_factory=list)
     # When the model's answer could not be parsed, its text as is.
     raw: str | None = None
 
@@ -163,6 +169,7 @@ class InsightResult:
             "seed": self.seed,
             "answers": [a.as_dict() for a in self.answers],
             "near": [p.as_dict() for p in self.near],
+            "patterns": [p.as_dict() for p in self.patterns],
             "raw": self.raw,
             "shown_chunk_ids": self.shown_chunk_ids(),
         }
@@ -474,8 +481,14 @@ _PICK_RULES = (
 )
 
 
-def build_link_messages(persona: str, concern: str, links: list[_Link]) -> list[dict]:
+def build_link_messages(
+    persona: str, concern: str, links: list[_Link], patterns: list[Pattern] | None = None
+) -> list[dict]:
     parts = ["[지금의 고민]", concern, ""]
+    block = patterns_block(patterns or [])
+    if block:
+        parts.append(block.rstrip("\n"))
+        parts.append("")
     for i, link in enumerate(links, 1):
         parts.append(f"[쌍 {i}]")
         if link.bridge:
@@ -487,21 +500,29 @@ def build_link_messages(persona: str, concern: str, links: list[_Link]) -> list[
         "거쳐 이어집니다. 쌍마다 이 사람이 생각해 본 적 없을 법한 잠재적 연결점을 찾고, 왜 "
         "이어진다고 보는지 (다리가 있으면 다리를 포함해) 이유를 밝혀 주세요. 쌍의 수만큼 답합니다.",
         "",
-        'JSON 객체 하나만 출력합니다: {"answers": [{"pair": 1, "date": "YYYY-MM-DD", "reason": "...", '
-        '"question": "..."}, ...]}',
+        'JSON 객체 하나만 출력합니다: {"answers": [{"pair": 1, "date": "YYYY-MM-DD", "pattern": "", '
+        '"reason": "...", "question": "..."}, ...]}',
         "- pair: 쌍 번호, 목록에 적힌 그대로 (1부터 시작).",
         "- date: 그 쌍의 과거의 문장 앞에 적힌 날짜 그대로.",
         _ANSWER_RULES,
     ]
+    if block:
+        parts.append(PATTERN_RULE)
     return [{"role": "system", "content": persona}, {"role": "user", "content": "\n".join(parts)}]
 
 
 def build_contradiction_messages(
-    persona: str, concern: str, near: list[_Candidate], count: int
+    persona: str,
+    concern: str,
+    near: list[_Candidate],
+    count: int,
+    patterns: list[Pattern] | None = None,
 ) -> list[dict]:
+    block = patterns_block(patterns or [])
     user = (
         "[지금의 고민]\n"
         f"{concern}\n\n"
+        f"{block}"
         "[같은 사람이 다른 날 쓴, 가까운 주제의 문장들]\n"
         f"{_numbered(near)}\n\n"
         f"이 고민과 잠재적으로 모순이라 해석할 수도 있는 문장을 최대 {count}개 고르세요. 이 사람이 "
@@ -509,18 +530,24 @@ def build_contradiction_messages(
         "참이라면 설명되지 않는 문장이면 됩니다. 억지로 채우지는 마세요. 서로 다른 각도의 답이 좋습니다. "
         "맞는 문장이 모자라면 index 0에 보편적 이론이나 알려진 연구 결과를 근거로 한 답을 넣어도 됩니다.\n\n"
         'JSON 객체 하나만 출력합니다: {"answers": [{"index": 번호 또는 0, "date": "YYYY-MM-DD", '
-        '"quote": "고른 문장 앞부분", "theory": "...", "reason": "...", "question": "..."}, ...]}\n'
-        + _PICK_RULES
+        '"quote": "고른 문장 앞부분", "pattern": "", "theory": "...", "reason": "...", '
+        '"question": "..."}, ...]}\n' + _PICK_RULES + (("\n" + PATTERN_RULE) if block else "")
     )
     return [{"role": "system", "content": persona}, {"role": "user", "content": user}]
 
 
 def build_assumption_messages(
-    persona: str, concern: str, near: list[_Candidate], count: int
+    persona: str,
+    concern: str,
+    near: list[_Candidate],
+    count: int,
+    patterns: list[Pattern] | None = None,
 ) -> list[dict]:
+    block = patterns_block(patterns or [])
     user = (
         "[지금의 고민]\n"
         f"{concern}\n\n"
+        f"{block}"
         "[같은 사람이 다른 날 쓴, 가까운 주제의 문장들]\n"
         f"{_numbered(near)}\n\n"
         f"이 고민에서 겉으로 드러나지 않는, 틀릴 수도 있는 암묵적 가정을 최대 {count}개 찾으세요. "
@@ -528,9 +555,11 @@ def build_assumption_messages(
         "합니다. 가정마다 그것이 흔들리는 근거를 위 문장들에서 찾고, 없으면 0을 적고 보편적 이론이나 "
         "알려진 연구 결과를 근거로 삼으세요.\n\n"
         'JSON 객체 하나만 출력합니다: {"answers": [{"assumption": "...", "index": 번호 또는 0, '
-        '"date": "YYYY-MM-DD", "quote": "고른 문장 앞부분", "theory": "...", "reason": "...", '
-        '"question": "..."}, ...]}\n'
-        "- assumption: 찾은 암묵적 가정을 한 문장으로.\n" + _PICK_RULES
+        '"date": "YYYY-MM-DD", "quote": "고른 문장 앞부분", "pattern": "", "theory": "...", '
+        '"reason": "...", "question": "..."}, ...]}\n'
+        "- assumption: 찾은 암묵적 가정을 한 문장으로.\n"
+        + _PICK_RULES
+        + (("\n" + PATTERN_RULE) if block else "")
     )
     return [{"role": "system", "content": persona}, {"role": "user", "content": user}]
 
@@ -681,6 +710,11 @@ def resolve_pick(item: dict, offered: list[_Candidate]) -> _Candidate | None | i
     return 0
 
 
+def _pattern_of(item: dict, patterns: list[Pattern]) -> Pattern | None:
+    label = (_text(item, "pattern") or "").strip().upper()[:1]
+    return next((p for p in patterns if p.label == label), None) if label else None
+
+
 _DATE_MENTION = re.compile(
     r"(\d{4})\s*[-.년]\s*(\d{1,2})\s*[-.월]\s*(\d{1,2})(?:\s*일)?|(\d{1,2})\s*월\s*(\d{1,2})\s*일"
 )
@@ -729,18 +763,20 @@ def find_connections(
         raise ValueError(f"unknown direction: {direction}")
     count = settings.connection_answers if count is None else max(1, count)
     inp = _resolve_input(session, settings, embedder, text=text, date=date)
-    cands = _load_candidates(
-        session,
-        embedder,
-        inp.entry.id if inp.entry else None,
-        set(exclude_chunk_ids or ()),
-    )
+    # Load without exclusions: recurring thoughts are counted over everything, so 더 뽑기
+    # (which excludes what was shown) does not erode them. Exclusions apply to picks only.
+    cands = _load_candidates(session, embedder, inp.entry.id if inp.entry else None, set())
     if not cands:
         raise NoJournalError("비교할 다른 날의 아침 글이 없습니다. 하루 이상 더 쌓여야 합니다.")
 
     seed = random.randrange(1 << 30) if seed is None else seed
     rng = random.Random(seed)
-    pool = _scored_pool(session, settings, embedder, inp, cands)
+    pool_all = _scored_pool(session, settings, embedder, inp, cands)
+    patterns = find_patterns(session, settings, pool_all)
+    excluded = set(exclude_chunk_ids or ())
+    pool = [c for c in pool_all if c.chunk_id not in excluded]
+    if not pool:
+        raise NoJournalError("보여 줄 수 있는 과거 문장을 모두 보여 드렸습니다.")
     concern = inp.concern(settings.connection_concern_max_chars)
     persona = load_persona() if chat is not None else ""
     temperature = settings.connection_temperature
@@ -751,8 +787,9 @@ def find_connections(
         input_date=inp.entry.date if inp.entry else None,
         input_file_path=f"journal/{inp.entry.file_path}" if inp.entry else None,
         input_sentence_count=len(inp.sentences),
-        candidates=len(cands),
+        candidates=len([c for c in cands.values() if c.chunk_id not in excluded]),
         seed=seed,
+        patterns=patterns,
     )
 
     if direction == "link":
@@ -771,7 +808,7 @@ def find_connections(
             )
         if chat is not None and links:
             data, raw = _complete_json(
-                chat, build_link_messages(persona, concern, links), temperature
+                chat, build_link_messages(persona, concern, links, patterns), temperature
             )
             if data is None:
                 result.raw = raw
@@ -790,6 +827,7 @@ def find_connections(
                         target = result.answers[i - 1]
                         target.reason = _text(item, "reason")
                         target.question = _text(item, "question")
+                        target.pattern = _pattern_of(item, patterns)
     else:
         near = _near(pool, settings)
         result.near = [c.pick() for c in near]
@@ -799,7 +837,9 @@ def find_connections(
                 if direction == "contradiction"
                 else build_assumption_messages
             )
-            data, raw = _complete_json(chat, build(persona, concern, near, count), temperature)
+            data, raw = _complete_json(
+                chat, build(persona, concern, near, count, patterns), temperature
+            )
             if data is None:
                 result.raw = raw
             else:
@@ -810,14 +850,16 @@ def find_connections(
                     answer = Answer(reason=_text(item, "reason"), question=_text(item, "question"))
                     if direction == "assumption":
                         answer.assumption = _text(item, "assumption")
+                    answer.pattern = _pattern_of(item, patterns)
                     chosen = resolve_pick(item, near)
                     if chosen is None:
                         continue  # points at nothing we offered: not trusted
                     if chosen == 0:
                         theory = _text(item, "theory")
-                        if theory is None:
+                        if theory is None and answer.pattern is None:
                             continue
-                        answer.evidence = Evidence("general", theory=theory)
+                        if theory is not None:
+                            answer.evidence = Evidence("general", theory=theory)
                     else:
                         if chosen.chunk_id in used:
                             continue  # the same sentence twice: drop the duplicate
@@ -828,7 +870,8 @@ def find_connections(
                         )
                     if answer.reason is None and answer.question is None:
                         continue
-                    if answer.evidence and answer.evidence.chunk:
+                    if answer.evidence and answer.evidence.chunk and answer.pattern is None:
+                        # With a pattern the reason legitimately cites other dates.
                         answer.reason = fix_reason_dates(answer.reason, answer.evidence.chunk.date)
                     result.answers.append(answer)
                 if not result.answers:

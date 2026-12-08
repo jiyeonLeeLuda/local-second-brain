@@ -77,6 +77,12 @@ class Settings(BaseSettings):
     # answers per request; the UI asks for one and adds more with 더 뽑기 (user's decision 2026-12-08)
     connection_answers: int = 1
     connection_near_k: int = 10  # nearest sentences offered for 모순 / 가정
+    # 되풀이되는 생각 (app/patterns.py, plan §9-2 2026-12-08)
+    pattern_pool_k: int = 40  # nearest past sentences considered
+    pattern_link_percentile: float = 0.85  # pair similarity rank needed to join a group
+    pattern_min_days: int = 2  # a group must appear on this many different days
+    pattern_max: int = 3  # groups shown to the model
+    pattern_sentences: int = 3  # representative sentences per group
     connection_near_per_entry: int = 2  # at most this many of them from one day
     connection_concern_max_chars: int = 2000  # the concern text given to the model
 

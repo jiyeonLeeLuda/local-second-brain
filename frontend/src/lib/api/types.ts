@@ -97,6 +97,19 @@ export interface ConnectionEvidence {
   theory: string | null;
 }
 
+/** 되풀이되는 생각: 고민과 가까운 과거 문장 중 여러 날에 걸쳐 나온 묶음 (코드가 센 사실) */
+export interface ConnectionPattern {
+  label: string;
+  dates: string[];
+  days: number;
+  /** 처음과 마지막으로 나온 날 사이에 쓴 아침 글 수 */
+  written_days: number;
+  longest_gap_days: number;
+  /** 마지막으로 나온 뒤 가장 최근 아침 글까지의 날 수 */
+  since_last_days: number;
+  sentences: { chunk_id: number; date: string | null; text: string; score: number }[];
+}
+
 export interface ConnectionAnswer {
   /** 근거와 맞닿은 고민 문장. 일반 지식 근거면 null */
   input_sentence: string | null;
@@ -104,6 +117,8 @@ export interface ConnectionAnswer {
   assumption: string | null;
   reason: string | null;
   question: string | null;
+  /** 이 답이 기댄 되풀이되는 생각 */
+  pattern: ConnectionPattern | null;
 }
 
 export interface ConnectionResponse {
@@ -120,6 +135,8 @@ export interface ConnectionResponse {
   answers: ConnectionAnswer[];
   /** 모순·가정에서 모델에 보여 준 가까운 문장들 */
   near: ConnectionPick[];
+  /** 모델에 도구로 준 되풀이되는 생각 */
+  patterns: ConnectionPattern[];
   /** 모델 답을 JSON으로 읽지 못했을 때의 원문 */
   raw: string | null;
   shown_chunk_ids: number[];

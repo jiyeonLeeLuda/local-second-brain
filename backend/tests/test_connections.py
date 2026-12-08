@@ -410,3 +410,63 @@ def test_api_connections_contract(journal, session, settings, embedder):
     assert client.post("/api/connections", json={"count": 9}).status_code == 422
     resp = client.post("/api/connections", json={"date": "2020-01-01"})
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------- 되풀이되는 생각
+
+
+def test_patterns_are_counted_over_several_days(journal, session, settings, embedder):
+    r = find_connections(session, settings, embedder, None, direction="contradiction", seed=2)
+    assert r.patterns, "the synthetic journal repeats 파란색 / 그림 / 숨 across days"
+    for p in r.patterns:
+        assert len(p.dates) >= settings.pattern_min_days
+        assert p.dates == sorted(p.dates) and len(set(p.dates)) == len(p.dates)
+        assert p.written_days >= len(p.dates)
+        assert len({s.date for s in p.sentences}) == len(p.sentences)  # one per day
+        assert p.label in "ABC"
+    assert [p.label for p in r.patterns] == list("ABC"[: len(r.patterns)])
+    days = [len(p.dates) for p in r.patterns]
+    assert days == sorted(days, reverse=True)
+
+
+def test_patterns_survive_more_rounds(journal, session, settings, embedder):
+    first = find_connections(session, settings, embedder, None, direction="link", seed=5)
+    shown = [s.chunk_id for p in first.patterns for s in p.sentences]
+    again = find_connections(
+        session, settings, embedder, None, direction="link", seed=6, exclude_chunk_ids=shown
+    )
+    assert [p.dates for p in again.patterns] == [p.dates for p in first.patterns]
+
+
+def test_model_can_lean_on_a_pattern(journal, session, settings, embedder):
+    base = find_connections(session, settings, embedder, None, direction="assumption", seed=2)
+    assert base.patterns
+    answer = {
+        "assumption": "가정",
+        "index": 0,
+        "date": "",
+        "quote": "",
+        "pattern": "a",
+        "theory": "",
+        "reason": "여러 날 되풀이됐다",
+        "question": "왜일까?",
+    }
+    chat = ScriptedChat([json.dumps({"answers": [answer]}, ensure_ascii=False)])
+    r = find_connections(session, settings, embedder, chat, direction="assumption", seed=2)
+    user = chat.calls[0][1]["content"]
+    assert "[되풀이되는 생각]" in user and "- pattern:" in user
+    assert len(r.answers) == 1
+    a = r.answers[0]
+    assert a.pattern is not None and a.pattern.label == "A" and a.evidence is None
+    body = r.as_dict()
+    assert body["answers"][0]["pattern"]["days"] == len(a.pattern.dates)
+    assert body["patterns"][0]["label"] == "A"
+
+
+def test_unknown_pattern_label_without_other_evidence_is_dropped(
+    journal, session, settings, embedder
+):
+    answer = {"index": 0, "pattern": "Z", "theory": "", "reason": "r", "question": "q?"}
+    chat = ScriptedChat([json.dumps({"answers": [answer]})])
+    r = find_connections(session, settings, embedder, chat, direction="contradiction", seed=2)
+    assert r.answers == []

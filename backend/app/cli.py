@@ -65,7 +65,7 @@ def cmd_connect(args: argparse.Namespace) -> int:
     settings = get_settings()
     chat = None if args.no_generate else make_chat(settings)
     directions = args.direction or list(DIRECTIONS)
-    labels = {"link": "연결", "contradiction": "모순", "assumption": "가정"}
+    labels = {"link": "의외의 연결", "contradiction": "모순", "assumption": "가정"}
     with make_session() as session:
         for n, direction in enumerate(directions):
             try:
@@ -88,6 +88,11 @@ def cmd_connect(args: argparse.Namespace) -> int:
                 print(
                     f"입력: {src} ({r.input_sentence_count}문장)  후보 {r.candidates}개  seed={r.seed}\n"
                 )
+            if n == 0 and r.patterns:
+                print("되풀이되는 생각:")
+                for p in r.patterns:
+                    print("  " + p.describe().replace("\n", "\n  "))
+                print()
             print(f"[{labels[direction]}] 답 {len(r.answers)}개")
             for i, a in enumerate(r.answers, 1):
                 ev = a.evidence
@@ -106,6 +111,11 @@ def cmd_connect(args: argparse.Namespace) -> int:
                     )
                 else:
                     print("    일반 지식(확인 필요):", ev.theory)
+                if a.pattern:
+                    print(
+                        f"    되풀이 {a.pattern.label}: {len(a.pattern.dates)}일",
+                        [d.isoformat() for d in a.pattern.dates],
+                    )
                 if a.assumption:
                     print("    가정:", a.assumption)
                 if a.reason:

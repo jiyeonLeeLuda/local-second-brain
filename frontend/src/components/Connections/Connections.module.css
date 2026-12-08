@@ -355,3 +355,30 @@
 .answer:only-child::before {
   display: none;
 }
+
+.patternLabel {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.7rem;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+.patternDates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.patternDate {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}

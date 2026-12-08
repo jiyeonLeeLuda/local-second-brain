@@ -2,7 +2,7 @@
 
 import { ErrorNotice } from "@/components/ErrorNotice/ErrorNotice";
 import type { RequestFailure } from "@/hooks/useRequest";
-import type { ConnectionAnswer, InsightDirection } from "@/lib/api/types";
+import type { ConnectionAnswer, ConnectionPattern, InsightDirection } from "@/lib/api/types";
 import { formatScore } from "@/lib/format";
 import styles from "./Connections.module.css";
 
@@ -12,7 +12,7 @@ export function topPercent(percentile: number): string {
 }
 
 export const DIRECTION_LABEL: Record<InsightDirection, { chip: string; hint: string }> = {
-  link: { chip: "연결", hint: "생각해 본 적 없을 법한 과거 문장과 이어 보기" },
+  link: { chip: "의외의 연결", hint: "고민과 멀지만 이어지는, 생각해 본 적 없을 법한 과거 문장" },
   contradiction: { chip: "모순", hint: "놓치고 있을 법한, 반대편의 과거 문장" },
   assumption: { chip: "가정", hint: "고민 속에 숨은, 틀릴 수도 있는 가정" },
 };
@@ -98,7 +98,7 @@ export function ConnectionCard({
 
 function AnswerBlock({ answer }: { answer: ConnectionAnswer }) {
   const ev = answer.evidence;
-  const hasNote = Boolean(ev);
+  const hasNote = Boolean(ev || answer.pattern);
 
   return (
     <>
@@ -144,6 +144,8 @@ function AnswerBlock({ answer }: { answer: ConnectionAnswer }) {
         </aside>
       )}
 
+      {answer.pattern && <PatternNote pattern={answer.pattern} />}
+
       {ev?.kind === "general" && (
         <aside className={styles.footnote}>
           <p>
@@ -152,5 +154,34 @@ function AnswerBlock({ answer }: { answer: ConnectionAnswer }) {
         </aside>
       )}
     </>
+  );
+}
+
+/** 되풀이되는 생각 각주. 날짜와 횟수는 코드가 센 사실이다. */
+function PatternNote({ pattern }: { pattern: ConnectionPattern }) {
+  const first = pattern.dates[0];
+  const last = pattern.dates[pattern.dates.length - 1];
+  return (
+    <aside className={styles.footnote}>
+      <p>
+        <span className={styles.patternLabel}>되풀이되는 생각</span> {pattern.days}일에 나옴
+      </p>
+      <p className={styles.noteSub}>
+        {first} ~ {last} 사이 아침 글 {pattern.written_days}편 중 {pattern.days}편 · 가장 긴 공백{" "}
+        {pattern.longest_gap_days}일 · 마지막으로 나온 뒤 {pattern.since_last_days}일
+      </p>
+      <p className={styles.patternDates}>
+        {pattern.dates.map((d) => (
+          <span key={d} className={styles.patternDate}>
+            {d.slice(5)}
+          </span>
+        ))}
+      </p>
+      {pattern.sentences.map((st) => (
+        <p key={st.chunk_id}>
+          <span className={styles.noteDate}>{st.date ?? "날짜 없음"}</span> {st.text}
+        </p>
+      ))}
+    </aside>
   );
 }
