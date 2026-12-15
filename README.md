@@ -99,20 +99,24 @@ cp .env.example .env   # POSTGRES_PASSWORD, HOST_NOTES_DIR=<볼트 경로>, SOUR
 - 앱은 `BIND_ADDR`(기본 127.0.0.1)에만 열립니다. 원격 접속은 Tailscale IP를 지정합니다.
 - 컨테이너는 호스트의 Lemonade를 `host.docker.internal:13305`로 호출합니다.
 
-### 매일 아침 자동 갱신
+### 자동 갱신 (30분 볼트 동기화 + 하루 1회 재배포·인덱싱)
 
-맥미니가 매일 09:00에 노트 볼트를 `git pull`하고, 앱에 새 커밋이 있으면 재배포하고, 공부 노트와 일기를 다시 인덱싱합니다.
+맥미니가 30분마다 노트 볼트의 로컬 변경을 커밋하고 `pull --rebase` 후 `push`합니다 (맥북프로 Obsidian Git과 같은 주기, force push 없음).
+09:00 이후 첫 실행에서는 하루 한 번 앱에 새 커밋이 있으면 재배포하고, 공부 노트와 일기를 다시 인덱싱합니다.
 
 ```bash
 ./scripts/install_daily_refresh.sh --run-now   # launchd 사용자 에이전트 등록 + 지금 한 번 실행
 ./scripts/install_daily_refresh.sh --status    # 등록 상태와 최근 로그
-./scripts/install_daily_refresh.sh --at 07:30  # 시각 변경
+./scripts/install_daily_refresh.sh --at 07:30  # 하루 1회 작업 시각 변경
+./scripts/install_daily_refresh.sh --every 15  # 볼트 동기화 주기(분) 변경
 ./scripts/install_daily_refresh.sh --uninstall
 ```
 
 - 실제 작업은 `scripts/daily_refresh.sh`이고, 로그는 `~/Library/Logs/local-second-brain/daily-refresh.log`에 쌓입니다 (파일 수와 오류만, 노트 본문은 없음).
 - cron이 아니라 launchd **gui 도메인** 에이전트를 쓰는 이유: Docker Desktop이 빌드할 때 로그인 키체인을 읽으므로, 콘솔에 로그인된 사용자 세션 안에서 돌아야 합니다. SSH 세션에서 `./deploy.sh`를 돌리면 `keychain cannot be accessed` 오류가 납니다.
-- 맥미니는 잠자기가 꺼져 있어야 합니다 (`pmset -g`의 `sleep 0`). 9시에 꺼져 있었다면 그날은 건너뜁니다.
+- 볼트 rebase가 충돌하면 abort하고 로컬 커밋만 남긴 채 push하지 않습니다. 로그에 `pull --rebase 충돌`이 보이면 볼트에서 직접 해결하세요.
+- 맥미니는 잠자기가 꺼져 있어야 합니다 (`pmset -g`의 `sleep 0`). 하루 1회 작업은 09:00 이후 깨어 있는 첫 실행에서 돕니다.
+- `./scripts/daily_refresh.sh --full` 은 시각과 상관없이 재배포·인덱싱까지 바로 돌립니다.
 
 아이폰에서 받아쓴 아침 글을 볼트 저장소로 바로 보내는 단축어는 [docs/iphone-morning-page-shortcut.md](docs/iphone-morning-page-shortcut.md)를 따릅니다.
 
