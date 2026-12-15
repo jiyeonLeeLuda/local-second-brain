@@ -1,8 +1,8 @@
 # 아이폰에서 아침 글 보내기 (단축어 → GitHub)
 
 아이폰 단축어 하나로 받아쓴 글을 볼트 저장소의 `<아침 글 폴더>/오늘날짜.md`에 커밋합니다.
-그 뒤는 이미 자동입니다. 맥북의 Obsidian Git 플러그인이 30분마다 pull하고, 맥미니는 매일 09:00에
-pull → 인덱싱합니다 (`scripts/daily_refresh.sh`).
+그 뒤는 이미 자동입니다. 맥북의 Obsidian Git 플러그인과 맥미니가 각각 30분마다 pull·push하고,
+맥미니는 09:00 이후 하루 한 번 인덱싱합니다 (`scripts/daily_refresh.sh`).
 
 같은 날 두 번 실행하면 기존 파일 끝에 빈 줄 하나를 두고 이어 붙입니다.
 
@@ -82,5 +82,5 @@ GitHub → Settings → Developer settings → Personal access tokens → **Fine
 
 ## 6. 맥미니 반영 시각
 
-맥미니는 09:00에 한 번 당겨 갑니다. 그 이후에 보낸 글은 다음 날 아침에 후보에 들어갑니다.
-바로 쓰고 싶으면 맥미니 터미널에서 `./scripts/daily_refresh.sh`를 돌리거나, 갱신 시각을 늘리는 쪽을 검토합니다.
+맥미니는 30분마다 볼트를 당겨 오지만, 인덱싱은 09:00 이후 하루 한 번입니다. 그 이후에 보낸 글은 다음 날 후보에 들어갑니다.
+바로 쓰고 싶으면 맥미니 터미널에서 `./scripts/daily_refresh.sh --full`을 돌립니다.
