@@ -397,7 +397,12 @@
 }
 
 .reaction {
-  padding: 3px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 30px;
+  padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: transparent;
@@ -422,7 +427,15 @@
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
-  font-weight: 600;
+}
+
+.reactionIcon {
+  display: block;
+}
+
+.reaction[aria-pressed="true"] .reactionIcon {
+  fill: currentColor;
+  fill-opacity: 0.25;
 }
 
 .reactionError {

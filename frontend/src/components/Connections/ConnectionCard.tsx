@@ -202,9 +202,11 @@ function Reactions({ logId }: { logId: number }) {
             type="button"
             className={styles.reaction}
             aria-pressed={current === r}
+            aria-label={REACTION_LABEL[r]}
+            title={REACTION_LABEL[r]}
             onClick={() => void choose(r)}
           >
-            {REACTION_LABEL[r]}
+            <ThumbIcon down={r === "bad"} />
           </button>
         ))}
       </div>
@@ -214,6 +216,29 @@ function Reactions({ logId }: { logId: number }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** 엄지 아이콘 (Lucide thumbs-up 모양, ISC). 별로는 같은 모양을 뒤집는다. 눌리면 CSS가 속을 채운다. */
+function ThumbIcon({ down }: { down: boolean }) {
+  return (
+    <svg
+      className={styles.reactionIcon}
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <g transform={down ? "rotate(180 12 12)" : undefined}>
+        <path d="M7 10v12" />
+        <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" />
+      </g>
+    </svg>
   );
 }
 
