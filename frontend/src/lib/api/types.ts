@@ -62,10 +62,8 @@ export type InsightDirection = "link" | "contradiction" | "assumption";
 export interface ConnectionRequest {
   /** 연결 / 모순 / 가정 중 하나. 화면은 셋을 각각 요청한다. */
   direction: InsightDirection;
-  /** 지금의 고민. 비우면 가장 최근 아침 글을 입력으로 쓴다. */
-  text?: string;
-  /** YYYY-MM-DD. text가 없을 때 쓸 아침 글의 날짜 */
-  date?: string;
+  /** 지금의 고민. 꼭 적어야 한다 (빈 입력은 서버가 422로 거절, 2026-12-18) */
+  text: string;
   seed?: number;
   /** 이미 보여준 문장. 다시 고르기에서 제외 */
   exclude_chunk_ids?: number[];

@@ -83,8 +83,14 @@ def test_unknown_source_is_rejected(client_factory):
     assert resp.status_code == 400
 
 
+def test_connections_requires_a_concern(client_factory):
+    client = client_factory()
+    for body in ({}, {"text": ""}, {"text": "   \n "}):
+        assert client.post("/api/connections", json=body).status_code == 422
+
+
 def test_connections_404_without_journal(client_factory):
-    resp = client_factory().post("/api/connections", json={})
+    resp = client_factory().post("/api/connections", json={"text": "요즘 꾸준함이 고민이다."})
     assert resp.status_code == 404
     assert "아침 글" in resp.json()["detail"]
 

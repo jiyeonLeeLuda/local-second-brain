@@ -376,14 +376,15 @@ def test_api_connections_contract(journal, session, settings, embedder):
     app.dependency_overrides[get_chat] = lambda: ScriptedChat()
     client = TestClient(app)
 
-    body = client.post("/api/connections", json={"seed": 1, "direction": "link"}).json()
+    # The concern is required (2026-12-18); an empty box no longer means the latest entry.
+    concern = "비 오는 날에는 그림을 그리고 싶다. 그런데 요즘은 숨이 차서 자꾸 멈춘다."
+
+    def post(**kw):
+        return client.post("/api/connections", json={"text": concern, **kw})
+
+    body = post(seed=1, direction="link").json()
     assert body["direction"] == "link"
-    assert body["input"] == {
-        "kind": "journal",
-        "date": "2026-11-13",
-        "file_path": "journal/2026-11-13.md",
-        "sentences": 4,
-    }
+    assert body["input"] == {"kind": "text", "date": None, "file_path": None, "sentences": 2}
     assert len(body["answers"]) == 3
     first = body["answers"][0]
     ev = first["evidence"]
@@ -394,22 +395,20 @@ def test_api_connections_contract(journal, session, settings, embedder):
     assert first["reason"] == "연결 이유 1" and first["question"] == "연결 질문 1?"
     assert set(body["shown_chunk_ids"]) >= {ev["chunk"]["chunk_id"]}
 
-    body = client.post("/api/connections", json={"seed": 1, "direction": "assumption"}).json()
+    body = post(seed=1, direction="assumption").json()
     assert body["answers"][0]["assumption"] == "가정 A"
     assert body["answers"][0]["evidence"]["kind"] == "general" and body["near"]
 
-    body = client.post("/api/connections", json={"seed": 1, "direction": "link", "count": 2}).json()
+    body = post(seed=1, direction="link", count=2).json()
     assert len(body["answers"]) == 2
 
-    facts = client.post(
-        "/api/connections", json={"seed": 1, "direction": "contradiction", "generate": False}
-    ).json()
+    facts = post(seed=1, direction="contradiction", generate=False).json()
     assert facts["answers"] == [] and facts["near"]
 
-    assert client.post("/api/connections", json={"direction": "nope"}).status_code == 422
-    assert client.post("/api/connections", json={"count": 9}).status_code == 422
-    resp = client.post("/api/connections", json={"date": "2020-01-01"})
-    assert resp.status_code == 404
+    assert post(direction="nope").status_code == 422
+    assert post(count=9).status_code == 422
+    assert client.post("/api/connections", json={"direction": "link"}).status_code == 422
+    assert client.post("/api/connections", json={"text": "  "}).status_code == 422
 
 
 # ---------------------------------------------------------------- 되풀이되는 생각

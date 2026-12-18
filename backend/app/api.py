@@ -1,13 +1,12 @@
 """HTTP API (FastAPI). Run: uv run uvicorn app.api:app --reload"""
 
-import datetime as dt
 import logging
 from functools import lru_cache
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -56,11 +55,20 @@ class ConnectionRequest(BaseModel):
 
     direction: Direction = "link"  # one of DIRECTIONS; the UI asks for all three
     count: int | None = Field(default=None, ge=1, le=5)  # answers per direction
-    text: str | None = Field(default=None, max_length=5000)
-    date: dt.date | None = None  # journal entry to use when `text` is empty; default latest
+    # The concern is required: an empty box no longer falls back to the latest journal entry
+    # (2026-12-18 decision: a whole entry as input makes every candidate look close, so the
+    # "far" sentence of 의외의 연결 is not far. docs/results/journal-calibration.md §3)
+    text: str = Field(min_length=1, max_length=5000)
     seed: int | None = Field(default=None, ge=0, lt=1 << 31)
     exclude_chunk_ids: list[int] = Field(default_factory=list, max_length=500)
     generate: bool = True  # False = pick the sentences only, no LLM call
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("지금의 고민을 적어 주세요.")
+        return value
 
 
 def _model_unavailable(exc: ModelServerError) -> HTTPException:
@@ -166,7 +174,6 @@ def create_app() -> FastAPI:
                 direction=body.direction,
                 count=body.count,
                 text=body.text,
-                date=body.date,
                 seed=body.seed,
                 exclude_chunk_ids=body.exclude_chunk_ids,
             )

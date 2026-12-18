@@ -27,7 +27,8 @@ const emptyAnswers = (): Answers => ({ link: [], contradiction: [], assumption: 
 const emptyRaws = (): Raws => ({ link: null, contradiction: null, assumption: null });
 
 /**
- * 오늘의 연결 (plan §9, 2026-12-08). 입력창의 글이 "지금의 고민"이고, 비워 두면 가장 최근 아침 글.
+ * 오늘의 연결 (plan §9, 2026-12-08). 입력창의 글이 "지금의 고민"이고, 비워 두면 실행하지 않는다
+ * (2026-12-18: 아침 글 하루 전체를 고민으로 쓰면 의외의 연결이 멀지 않아 빈 입력을 없앰).
  * 연결 / 모순 / 가정에서 답을 하나씩 받아 보여 준다. 로컬 모델 서버는 한 번에 하나씩 답하므로
  * 세 방향은 차례로 요청한다 (동시에 보내면 뒤의 요청이 줄 서다 시간 초과, 2026-12-07 확인).
  * 카드의 "더 뽑기"는 지금까지 보여 준 문장을 빼고 답을 하나 더 받아 아래에 붙인다.
@@ -51,12 +52,12 @@ export function ConnectionsWorkspace() {
   const requests: Record<InsightDirection, typeof link> = { link, contradiction, assumption };
 
   const anyLoading = DIRECTIONS.some((d) => requests[d].state.status === "loading");
+  const canRun = !anyLoading && text.trim() !== "";
   const started = meta !== null || anyLoading || waiting.size > 0;
   const elapsed = useElapsedSeconds(anyLoading);
 
   async function fetchOne(direction: InsightDirection, trimmed: string, runId: number) {
-    const body: ConnectionRequest = { direction, seed: newSeed(), count: 1 };
-    if (trimmed) body.text = trimmed;
+    const body: ConnectionRequest = { direction, text: trimmed, seed: newSeed(), count: 1 };
     if (shownRef.current.ids.length) body.exclude_chunk_ids = shownRef.current.ids;
     setWaiting((prev) => {
       const next = new Set(prev);
@@ -98,14 +99,14 @@ export function ConnectionsWorkspace() {
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!anyLoading) void runAll();
+    if (canRun) void runAll();
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      if (!anyLoading) void runAll();
+      if (canRun) void runAll();
     }
   }
 
@@ -121,7 +122,7 @@ export function ConnectionsWorkspace() {
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="지금의 고민을 적어 주세요. 비워 두면 가장 최근 아침 글을 고민으로 삼습니다."
+          placeholder="지금의 고민을 적어 주세요."
           rows={3}
         />
         <div className={styles.actions}>
@@ -133,7 +134,7 @@ export function ConnectionsWorkspace() {
               취소
             </button>
           )}
-          <button type="submit" className={styles.primary} disabled={anyLoading}>
+          <button type="submit" className={styles.primary} disabled={!canRun}>
             {anyLoading ? "처리 중…" : "세 방향으로 보기"}
           </button>
         </div>
