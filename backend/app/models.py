@@ -130,3 +130,6 @@ class InsightLog(Base):
     seed: Mapped[int | None] = mapped_column(Integer)
     generated: Mapped[bool] = mapped_column(Boolean, default=False)
     parsed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # One-tap reaction to this answer (plan §10), one of connections.REACTIONS; NULL = none yet.
+    reaction: Mapped[str | None] = mapped_column(String(16))
+    reacted_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))

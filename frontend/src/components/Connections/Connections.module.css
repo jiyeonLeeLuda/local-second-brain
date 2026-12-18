@@ -382,3 +382,51 @@
   font-family: var(--font-mono);
   font-size: 0.7rem;
 }
+
+/* --- 2026-12-18: 답마다 한 번의 탭 반응 (plan §10) --- */
+.reactions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.reactionList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reaction {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.reaction:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.reaction:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.reaction[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.reactionError {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.75rem;
+}

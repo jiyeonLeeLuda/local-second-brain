@@ -1,8 +1,15 @@
 "use client";
 
+import { useState } from "react";
 import { ErrorNotice } from "@/components/ErrorNotice/ErrorNotice";
 import type { RequestFailure } from "@/hooks/useRequest";
-import type { ConnectionAnswer, ConnectionPattern, InsightDirection } from "@/lib/api/types";
+import { api, toErrorMessage } from "@/lib/api/client";
+import type {
+  ConnectionAnswer,
+  ConnectionPattern,
+  InsightDirection,
+  InsightReaction,
+} from "@/lib/api/types";
 import { formatScore } from "@/lib/format";
 import styles from "./Connections.module.css";
 
@@ -15,6 +22,12 @@ export const DIRECTION_LABEL: Record<InsightDirection, { chip: string; hint: str
   link: { chip: "의외의 연결", hint: "고민과 멀지만 이어지는, 생각해 본 적 없을 법한 과거 문장" },
   contradiction: { chip: "모순", hint: "놓치고 있을 법한, 반대편의 과거 문장" },
   assumption: { chip: "가정", hint: "고민 속에 숨은, 틀릴 수도 있는 가정" },
+};
+
+/** 한 번의 탭 반응 (plan §10, 2026-12-18 좋아 / 별로로 줄임). 고르지 않으면 중립 */
+export const REACTION_LABEL: Record<InsightReaction, string> = {
+  good: "좋아",
+  bad: "별로",
 };
 
 interface ConnectionCardProps {
@@ -153,7 +166,54 @@ function AnswerBlock({ answer }: { answer: ConnectionAnswer }) {
           </p>
         </aside>
       )}
+
+      {answer.log_id !== null && <Reactions logId={answer.log_id} />}
     </>
+  );
+}
+
+/**
+ * 답 하나에 좋아 / 별로 중 하나. 다른 것을 누르면 바뀌고, 고른 것을 다시 누르면 지운다(중립).
+ * 누르는 즉시 표시하고, 저장에 실패하면 이전 상태로 되돌린다.
+ */
+function Reactions({ logId }: { logId: number }) {
+  const [current, setCurrent] = useState<InsightReaction | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function choose(reaction: InsightReaction) {
+    const previous = current;
+    const next = current === reaction ? null : reaction;
+    setCurrent(next);
+    setError(null);
+    try {
+      await api.react(logId, next);
+    } catch (err) {
+      setCurrent(previous);
+      setError(`반응을 저장하지 못했습니다. ${toErrorMessage(err)}`);
+    }
+  }
+
+  return (
+    <div className={styles.reactions}>
+      <div className={styles.reactionList} role="group" aria-label="이 답에 대한 반응">
+        {(Object.keys(REACTION_LABEL) as InsightReaction[]).map((r) => (
+          <button
+            key={r}
+            type="button"
+            className={styles.reaction}
+            aria-pressed={current === r}
+            onClick={() => void choose(r)}
+          >
+            {REACTION_LABEL[r]}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p className={styles.reactionError} role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

@@ -114,6 +114,8 @@ class Answer:
     question: str | None = None
     # A recurring thought the answer leans on (counted by code, see app/patterns.py).
     pattern: Pattern | None = None
+    # insight_log row of this answer; the UI sends reactions to it.
+    log_id: int | None = None
 
     def chunk_ids(self) -> list[int]:
         if self.evidence is None:
@@ -128,6 +130,7 @@ class Answer:
             "reason": self.reason,
             "question": self.question,
             "pattern": self.pattern.as_dict() if self.pattern else None,
+            "log_id": self.log_id,
         }
 
 
@@ -884,23 +887,47 @@ def find_connections(
 def _log(session: Session, result: InsightResult, inp: _Input, generated: bool) -> None:
     """One insight_log row per answer (ids and scores only); one empty row when none."""
     rows = result.answers or [Answer()]
+    logs = []
     for a in rows:
         ev = a.evidence
-        session.add(
-            InsightLog(
-                direction=result.direction,
-                input_kind=inp.kind,
-                input_entry_id=inp.entry.id if inp.entry else None,
-                evidence_kind=ev.kind if ev else None,
-                evidence_chunk_id=ev.chunk.chunk_id if ev and ev.chunk else None,
-                bridge_chunk_id=ev.bridge.chunk_id if ev and ev.bridge else None,
-                score=ev.score_to_input if ev else None,
-                seed=result.seed,
-                generated=generated,
-                parsed=a.reason is not None,
-            )
+        log = InsightLog(
+            direction=result.direction,
+            input_kind=inp.kind,
+            input_entry_id=inp.entry.id if inp.entry else None,
+            evidence_kind=ev.kind if ev else None,
+            evidence_chunk_id=ev.chunk.chunk_id if ev and ev.chunk else None,
+            bridge_chunk_id=ev.bridge.chunk_id if ev and ev.bridge else None,
+            score=ev.score_to_input if ev else None,
+            seed=result.seed,
+            generated=generated,
+            parsed=a.reason is not None,
         )
+        session.add(log)
+        logs.append(log)
     session.commit()
+    for a, log in zip(rows, logs, strict=True):
+        a.log_id = log.id
+
+
+# One-tap reaction to an answer (plan §10). No reaction = neutral. Stored as the key.
+# 2026-12-18: the plan's five choices were too much to think about; the user chose 좋아 / 별로.
+REACTIONS: dict[str, str] = {
+    "good": "좋아",
+    "bad": "별로",
+}
+
+
+def set_reaction(session: Session, log_id: int, reaction: str | None) -> InsightLog | None:
+    """Record (or clear, with None) the reaction to one answer. None if there is no such row."""
+    if reaction is not None and reaction not in REACTIONS:
+        raise ValueError(f"unknown reaction: {reaction}")
+    log = session.get(InsightLog, log_id)
+    if log is None:
+        return None
+    log.reaction = reaction
+    log.reacted_at = dt.datetime.now(dt.UTC) if reaction else None
+    session.commit()
+    return log
 
 
 __all__ = [
@@ -912,10 +939,12 @@ __all__ = [
     "InsightResult",
     "NoJournalError",
     "Pick",
+    "REACTIONS",
     "find_connections",
     "fix_reason_dates",
     "parse_model_json",
     "resolve_pick",
     "salvage_answers",
+    "set_reaction",
     "split_sentences",
 ]

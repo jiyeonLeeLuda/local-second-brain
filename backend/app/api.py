@@ -2,7 +2,7 @@
 
 import logging
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,13 +11,13 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.connections import Direction, NoJournalError, find_connections
+from app.connections import REACTIONS, Direction, NoJournalError, find_connections, set_reaction
 from app.db import session_dep
 from app.ingest.pipeline import INGESTIBLE_SOURCES, ingest_source
 from app.llm.chat import ChatModel, make_chat
 from app.llm.embeddings import Embedder, make_embedder
 from app.llm.errors import ModelServerError
-from app.models import Chunk, Entry
+from app.models import Chunk, Entry, InsightLog
 from app.qa import answer_question
 from app.search import search
 
@@ -69,6 +69,12 @@ class ConnectionRequest(BaseModel):
         if not value.strip():
             raise ValueError("지금의 고민을 적어 주세요.")
         return value
+
+
+class ReactionRequest(BaseModel):
+    """One-tap reaction to one answer (plan §10): 좋아 / 별로. null clears it (= neutral)."""
+
+    reaction: Literal["good", "bad"] | None
 
 
 def _model_unavailable(exc: ModelServerError) -> HTTPException:
@@ -182,6 +188,26 @@ def create_app() -> FastAPI:
         except ModelServerError as exc:
             raise _model_unavailable(exc) from exc
         return result.as_dict()
+
+    @app.put("/api/insights/{log_id}/reaction")
+    def insight_reaction(log_id: int, body: ReactionRequest, session: SessionDep) -> dict:
+        log = set_reaction(session, log_id, body.reaction)
+        if log is None:
+            raise HTTPException(status_code=404, detail="그 답의 기록을 찾을 수 없습니다.")
+        return {"log_id": log.id, "reaction": log.reaction}
+
+    @app.get("/api/insights/reactions")
+    def insight_reactions(session: SessionDep) -> dict:
+        """Counts per direction and reaction (facts only, for Phase 4 evaluation)."""
+        rows = session.execute(
+            select(InsightLog.direction, InsightLog.reaction, func.count())
+            .where(InsightLog.parsed.is_(True))
+            .group_by(InsightLog.direction, InsightLog.reaction)
+        )
+        counts: dict[str, dict[str, int]] = {}
+        for direction, reaction, n in rows:
+            counts.setdefault(direction, {})[reaction or "none"] = n
+        return {"labels": REACTIONS, "counts": counts}
 
     return app
 

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.api import create_app, get_chat, get_embedder
 from app.config import get_settings
 from app.connections import (
+    REACTIONS,
     NoJournalError,
     find_connections,
     fix_reason_dates,
@@ -469,3 +470,52 @@ def test_unknown_pattern_label_without_other_evidence_is_dropped(
     chat = ScriptedChat([json.dumps({"answers": [answer]})])
     r = find_connections(session, settings, embedder, chat, direction="contradiction", seed=2)
     assert r.answers == []
+
+
+# ---------------------------------------------------------------- 반응 (plan §10)
+
+
+def test_reactions_are_recorded_per_answer(journal, session, settings, embedder):
+    app = create_app()
+    app.dependency_overrides[session_dep] = lambda: session
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_embedder] = lambda: embedder
+    app.dependency_overrides[get_chat] = lambda: ScriptedChat()
+    client = TestClient(app)
+
+    body = client.post(
+        "/api/connections", json={"text": "비 오는 날에는 그림을 그리고 싶다.", "seed": 1}
+    ).json()
+    ids = [a["log_id"] for a in body["answers"]]
+    assert len(ids) == 3 and all(isinstance(i, int) for i in ids)
+
+    url = f"/api/insights/{ids[0]}/reaction"
+    assert client.put(url, json={"reaction": "good"}).json() == {
+        "log_id": ids[0],
+        "reaction": "good",
+    }
+    client.put(f"/api/insights/{ids[1]}/reaction", json={"reaction": "bad"})
+    client.put(url, json={"reaction": "bad"})  # changing it keeps one reaction per answer
+
+    log = session.get(InsightLog, ids[0])
+    assert log.reaction == "bad" and log.reacted_at is not None
+
+    summary = client.get("/api/insights/reactions").json()
+    assert summary["labels"] == REACTIONS
+    assert summary["counts"]["link"] == {"bad": 2, "none": 1}
+
+    assert client.put(url, json={"reaction": None}).json()["reaction"] is None
+    session.refresh(log)
+    assert log.reaction is None and log.reacted_at is None
+
+    assert client.put(url, json={"reaction": "love"}).status_code == 422
+    assert client.put("/api/insights/999999/reaction", json={"reaction": "good"}).status_code == 404
+
+
+def test_reaction_keys_match_api_schema():
+    from typing import get_args
+
+    from app.api import ReactionRequest
+
+    allowed = get_args(ReactionRequest.model_fields["reaction"].annotation)[0]
+    assert set(get_args(allowed)) == set(REACTIONS)

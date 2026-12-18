@@ -4,6 +4,7 @@ import type {
   ConnectionRequest,
   ConnectionResponse,
   HealthResponse,
+  InsightReaction,
   IngestRequest,
   IngestResponse,
   SearchResponse,
@@ -30,7 +31,7 @@ export class ApiError extends Error {
 const BASE = "/api";
 
 interface RequestOptions {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PUT";
   body?: unknown;
   signal?: AbortSignal;
 }
@@ -97,6 +98,13 @@ export const api = {
   /** POST인 이유: 입력 문장이 URL이나 접근 로그에 남지 않게 한다. */
   connections: (body: ConnectionRequest, signal?: AbortSignal) =>
     request<ConnectionResponse>("/connections", { method: "POST", body, signal }),
+
+  /** 답 하나에 반응을 남긴다. null이면 지운다. */
+  react: (logId: number, reaction: InsightReaction | null) =>
+    request<{ log_id: number; reaction: InsightReaction | null }>(
+      `/insights/${logId}/reaction`,
+      { method: "PUT", body: { reaction } },
+    ),
 };
 
 export function isAbortError(err: unknown): boolean {

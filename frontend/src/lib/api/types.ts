@@ -117,7 +117,12 @@ export interface ConnectionAnswer {
   question: string | null;
   /** 이 답이 기댄 되풀이되는 생각 */
   pattern: ConnectionPattern | null;
+  /** 이 답의 기록 id. 반응은 여기로 보낸다 */
+  log_id: number | null;
 }
+
+/** 답 하나에 대한 한 번의 탭 반응 (plan §10). 고르지 않으면 중립. 서버의 REACTIONS 와 같은 키 */
+export type InsightReaction = "good" | "bad";
 
 export interface ConnectionResponse {
   direction: InsightDirection;
